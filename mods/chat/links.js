@@ -40,6 +40,13 @@ export function keepTildes(text) {
   return text.replace(TILDE, (whole) => whole === "~" ? "\\~" : whole);
 }
 
+// Markdown joins lines with a space; two spaces at the end of a line keep the
+// break a person typed.
+const BREAK = new RegExp(`${CODE.source}|(?<=\\S)[ \\t]*\\n(?=[ \\t]*\\S)`, "g");
+export function keepBreaks(text) {
+  return text.replace(BREAK, (whole) => /^[ \t]*\n$/.test(whole) ? "  \n" : whole);
+}
+
 // Prints each name that is a file, then its full path. Args: the folder, names.
 export const FIND_FILES = `cd "$1" 2>/dev/null || cd /; shift
 for name; do

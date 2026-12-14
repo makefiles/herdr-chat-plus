@@ -36,7 +36,7 @@ import { renderTable } from "./table-view.js";
 import { splitMarkdownTables } from "./table.js";
 import { sidebarVisible, hoverGeometry } from "./hover-diff.js";
 import { fileLink, previewKey, previewLayout } from "./preview.js";
-import { fileNames, linkFiles, keepTildes, FIND_FILES } from "./links.js";
+import { fileNames, linkFiles, keepTildes, keepBreaks, FIND_FILES } from "./links.js";
 import { imageWindow } from "./image-size.js";
 import { diffLines, diffGroups } from "./diff.js";
 import { compactSettings, toolSummary, summaryLine, commandPreview } from "./display.js";
@@ -3224,7 +3224,7 @@ export default class Chat extends View {
               .when(Number.isFinite(file.bytes), el => el.child(div().text_size(10.5).text_color(t.dim)
                 .child(file.bytes < 1024 ? `${file.bytes} B` : `${Math.round(file.bytes / 1024)} KB`))))))))
         .when(Boolean(e.text), el => el.child(v_flex().w_auto().max_w(max).min_w(0).flex_none().px(14).py(10).rounded(14).bg(settings().dark ? "#4e3087" : "#ede5fa").text_size(14).line_height("22px")
-          .child(this.markdown(e.key, this.withFileLinks(e, emojify(e.text))))))
+          .child(this.markdown(e.key, this.withFileLinks(e, keepBreaks(emojify(e.text)))))))
         .child(h_flex().h(24).gap(4).when(on, (el) => el
           .child(this.tinyButton(`copyu-${e.key}`, this.copied === `u-${e.key}` ? "check" : "copy", "Copy", (_e, cx) => this.copyOut(e.text, `u-${e.key}`, cx), t))
           .child(this.tinyButton(`edit-${e.key}`, "edit", "Edit and send again", (_e, cx) => { this.input.set_value(""); this.input.replace(e.text); this.input.focus(); cx.notify(); }, t))));

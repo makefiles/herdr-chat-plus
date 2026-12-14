@@ -106,3 +106,11 @@ test("a single tilde stays a tilde; two strike out, and code and addresses stay 
   assert.equal(keepTildes("23~34ms, 12~15ms"), "23\\~34ms, 12\\~15ms");
   for (const same of ["~~gone~~", "`a~b~c`", "~~~\na~b~c\n~~~", "https://a.dev/~me/~you"]) assert.equal(keepTildes(same), same);
 });
+
+test("the line breaks a person typed are drawn; blank lines and code stay as written", () => {
+  const { keepBreaks } = links;
+  assert.equal(keepBreaks("one\ntwo `a.md`\n\nthree \n- four\n"), "one  \ntwo `a.md`\n\nthree  \n- four\n");
+  for (const same of ["one line", "```\na\nb\n```", "> ~~~\n> a\n> ~~~", "`a\nb`"]) assert.equal(keepBreaks(same), same);
+  const bubble = source.slice(source.indexOf('settings().dark ? "#4e3087"'));
+  assert.match(bubble.slice(0, 250), /keepBreaks\(emojify\(e\.text\)\)/);
+});
