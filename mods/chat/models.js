@@ -140,7 +140,7 @@ export function launchArgv(kind, model, effort, task) {
 // themselves as the default for new sessions, so its settings file is put back.
 export async function switchModel(term, kind, model, effort, on, sleep) {
   const send = async command => {
-    const result = await hc(["send", term, command]);
+    const result = await hc(["send", "--", term, command]);
     if (result.code !== 0) throw new Error(result.stderr?.trim() || "Could not apply model settings");
     return result;
   };

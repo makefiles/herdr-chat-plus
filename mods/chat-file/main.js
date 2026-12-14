@@ -66,6 +66,13 @@ export function imageBounds(viewport, width, height, scale, offset) {
   return { width: w, height: h, x, y, left: (viewport.width - w) / 2 + x, top: (viewport.height - h) / 2 + y };
 }
 
+// Herdr reports sizes and pointer positions in window pixels, but draws in
+// pixels at zoom 1.
+export function unzoom({ x, y, width, height }) {
+  const zoom = Number(settings().zoom) || 1;
+  return width == null ? { x: x / zoom, y: y / zoom } : { width: width / zoom, height: height / zoom };
+}
+
 export default class ChatFile extends View {
   init(_props, cx) {
     const p = props() ?? {};
@@ -191,6 +198,7 @@ export default class ChatFile extends View {
       .flex().items_center().justify_center().cursor_pointer().text_size(12).tooltip(tip)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(text);
+    const movable = bounds.width > this.viewport.width - 24 || bounds.height > this.viewport.height - 24;
     const card = v_flex().id("image-window").size_full().rounded(18)
       .border_1().border_color(t.border).shadow_lg().bg(background).text_color(t.foreground)
       .track_focus(this.imageFocus).key_context("ChatImage")
@@ -206,14 +214,16 @@ export default class ChatFile extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(13).child(p.title ?? "Image"))
         .child(button("close-image", "×", "Close", () => closeOverlay(p.overlay))))
       .child(div().id("image-viewport").relative().flex_1().min_h(0).mx(6).mb(6).rounded(12).overflow_hidden()
-        .on_size_change((size, cx) => {
+        .when(movable, el => this.imageDrag ? el.cursor_grabbing() : el.cursor_grab())
+        .on_size_change((measured, cx) => {
+          const size = unzoom(measured);
           if (size.width !== this.viewport.width || size.height !== this.viewport.height) {
             this.viewport = size; cx.notify();
           }
         })
         .on_scroll_wheel((event, cx) => {
           cx.stop_propagation();
-          this.zoomImage(scale * Math.exp(Math.max(-0.3, Math.min(0.3, event.delta.y * 0.008))), cx, event.local_position);
+          this.zoomImage(scale * Math.exp(Math.max(-0.3, Math.min(0.3, event.delta.y * 0.008))), cx, event.local_position && unzoom(event.local_position));
         })
         .on_mouse_down("left", (event, cx) => {
           cx.stop_propagation();
@@ -223,12 +233,13 @@ export default class ChatFile extends View {
             this.imageScale = this.imageScale === null ? 1 : null;
             this.imageOffset = { x: 0, y: 0 }; cx.notify(); return;
           }
-          this.imageDrag = { start: event.position, x: bounds.x, y: bounds.y };
+          this.imageDrag = { start: unzoom(event.position), x: bounds.x, y: bounds.y };
+          cx.notify();
         })
         .on_mouse_down("right", (event, cx) => {
           cx.stop_propagation();
           this.imageFocus.focus();
-          const pt = event.local_position ?? { x: this.viewport.width / 2, y: this.viewport.height / 2 };
+          const pt = event.local_position ? unzoom(event.local_position) : { x: this.viewport.width / 2, y: this.viewport.height / 2 };
           this.imageMenuAt = {
             x: Math.max(8, Math.min(this.viewport.width - 42, Math.round(pt.x))),
             y: Math.max(8, Math.min(this.viewport.height - 42, Math.round(pt.y))),
@@ -237,12 +248,12 @@ export default class ChatFile extends View {
         })
         .on_mouse_move((event, cx) => {
           if (!this.imageDrag) return;
-          const drag = this.imageDrag;
+          const drag = this.imageDrag, at = unzoom(event.position);
           const moved = imageBounds(this.viewport, p.imageWidth, p.imageHeight, scale,
-            { x: drag.x + event.position.x - drag.start.x, y: drag.y + event.position.y - drag.start.y });
+            { x: drag.x + at.x - drag.start.x, y: drag.y + at.y - drag.start.y });
           this.imageOffset = { x: moved.x, y: moved.y }; cx.notify();
         })
-        .on_mouse_up("left", () => { this.imageDrag = null; })
+        .on_mouse_up("left", (_event, cx) => { this.imageDrag = null; cx.notify(); })
         .on_hover(on => { if (!on) this.imageDrag = null; })
         .child(div().absolute().left(bounds.left).top(bounds.top).w(bounds.width).h(bounds.height)
           .child(image(p.image).w(bounds.width).h(bounds.height).rounded(12)))

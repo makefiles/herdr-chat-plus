@@ -2,6 +2,7 @@ import {View,div,image} from "gpui-kit";
 import {h_flex,v_flex,Editor,EditorState,TextView} from "gpui-base";
 import {shared,setShared,theme,settings,spaces,panes,focused,layout,readTextFile,run,openOverlay} from "herdr";
 import {isImageFile,loadPreviewImage} from "./image-preview.js";
+import {imageWindow} from "./image-size.js";
 import {previewPane,previewKey,fileLink} from "./preview.js";
 import {splitMarkdownTables} from "./table.js";
 import {renderTable} from "./table-view.js";
@@ -35,6 +36,8 @@ export default class Preview extends View {
     if(text.includes("\0"))throw new Error("Binary file · no text preview");
     this.limited=text.length>400000;
     this.text=text.slice(0,400000);
+    // A patch file reads as a colored diff, unless it's too long to draw whole.
+    this.patch=/\.(diff|patch)$/i.test(request.file)&&/^diff --git /m.test(this.text)&&this.text.split("\n").length<=2000?{path:request.file,diff:this.text}:null;
     this.markdownParts=this.text.includes("|")?splitMarkdownTables(this.text):[{md:this.text}];
     const t=theme();
     this.code=EditorState.new({value:this.text,language:LANG[request.file.split('.').at(-1)?.toLowerCase()]??"text",readonly:true,
@@ -120,9 +123,9 @@ export default class Preview extends View {
   const width=Math.round(picture.w*scale),height=Math.round(picture.h*scale);
   return v_flex().flex_1().min_h(0)
    .child(div().id("sidebar-image").relative().flex_1().min_h(0).overflow_hidden()
-    .on_size_change((size,cx)=>{if(size.width!==this.imageViewport?.width||size.height!==this.imageViewport?.height){this.imageViewport=size;cx.notify();}})
+    .on_size_change((measured,cx)=>{const zoom=Number(settings().zoom)||1,size={width:measured.width/zoom,height:measured.height/zoom};if(size.width!==this.imageViewport?.width||size.height!==this.imageViewport?.height){this.imageViewport=size;cx.notify();}})
     .child(div().absolute().left(Math.max(0,(viewport.width-width)/2)).top(Math.max(0,(viewport.height-height)/2)).w(width).h(height).cursor_pointer()
-     .on_click(()=>openOverlay({mod:"chat-file",kind:"window",key:`sidebar-image-${picture.rel}`,width:900,height:680,frame:"none",
+     .on_click(()=>openOverlay({mod:"chat-file",kind:"window",key:`sidebar-image-${picture.rel}`,...imageWindow(picture),frame:"none",
       props:{image:picture.rel,imageWidth:picture.w,imageHeight:picture.h,title:picture.title}}))
      .on_mouse_down("right",(e,cx)=>{
       cx.stop_propagation();
@@ -177,7 +180,7 @@ export default class Preview extends View {
      .when(pictureFile&&Boolean(this.picture),body=>body.child(this.imagePreview(t)))
      .when(!pictureFile&&this.text!=null,body=>body
       .when(mode==='preview'&&markdown,content=>content.child(this.markdownPreview(request,identity,key,t)))
-      .when(mode==='source',content=>content.child(Editor.new(this.code).flex_1().min_h(0)))
+      .when(mode==='source',content=>content.child(this.patch?this.diff({...request,change:this.patch},t):Editor.new(this.code).flex_1().min_h(0)))
       .when(this.limited,content=>content.child(div().px(12).py(6).text_size(11).text_color(t.dim).child("Preview limited to 400,000 characters."))))))
    .when(!request,el=>el.child(div().flex_1().p(20).text_size(13).text_color(t.muted).child("Click a file link or a changed file in this chat to preview it here.")));
  }

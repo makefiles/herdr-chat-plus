@@ -36,6 +36,8 @@ import { renderTable } from "./table-view.js";
 import { splitMarkdownTables } from "./table.js";
 import { sidebarVisible, hoverGeometry } from "./hover-diff.js";
 import { fileLink, previewKey, previewLayout } from "./preview.js";
+import { fileNames, linkFiles, keepTildes, FIND_FILES } from "./links.js";
+import { imageWindow } from "./image-size.js";
 import { diffLines, diffGroups } from "./diff.js";
 import { compactSettings, toolSummary, summaryLine, commandPreview } from "./display.js";
 import { toolDetails, withChanges, changeOverview } from "./activity.js";
@@ -828,7 +830,7 @@ export default class Chat extends View {
     this.ran = id;
     cx.notify();
     cx.spawn(async (cx) => {
-      const r = await hc(["send", con.terminal, shellCommands(code)]);
+      const r = await hc(["send", "--", con.terminal, shellCommands(code)]);
       if (r.code !== 0) this.error = `Couldn't run it in ${con.terminal}: ${r.stderr.trim() || "hc send failed"}`;
       await exec("sh", ["-c", "sleep 1.5"]);
       if (this.ran === id) this.ran = null;
@@ -841,10 +843,10 @@ export default class Chat extends View {
   // chat when one is open; otherwise Play puts the code in the message box.
   reply(e, t) {
     const parts = splitCode(e.text ?? "").flatMap(part => part.md != null ? splitMarkdownTables(part.md) : [part]);
-    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, e.text));
+    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, this.withFileLinks(e, e.text)));
     return v_flex().w_full().gap(8).children(parts.map((p, n) => {
-      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, p.md));
-      if (p.table) return this.markdownTable(`${e.key}-${n}`, p.table, t);
+      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, this.withFileLinks(e, p.md)));
+      if (p.table) return this.markdownTable(`${e.key}-${n}`, p.table, t, e);
       const id = `${e.key}-${n}`;
       const done = this.copied === id;
       const con = SHELL_LANGS.has(p.lang.toLowerCase()) ? this.shellPane() : null;
@@ -870,8 +872,8 @@ export default class Chat extends View {
     }));
   }
 
-  markdownTable(id, table, t) {
-    return renderTable(id, table, t, settings().dark, (key, text) => this.markdown(key, text));
+  markdownTable(id, table, t, e) {
+    return renderTable(id, table, t, settings().dark, (key, text) => this.markdown(key, e ? this.withFileLinks(e, text) : text));
   }
 
   // The command or tool running now, with its output so far, as the terminal
@@ -1701,7 +1703,7 @@ export default class Chat extends View {
         this.panelKeys(...choose(q.selected, customIdx));
         await sleep(cx, 80);
       }
-      await hc(["send", this.term, text]);
+      await hc(["send", "--", this.term, text]);
       if (!P) { this.screenSeq++; this.screen = this.idleAsk = null; this.syncAsking?.(); }
       cx.notify();
     });
@@ -1752,7 +1754,7 @@ export default class Chat extends View {
               .text_color(q.checked?.[n] ? t.accent : t.dim).child(q.checked?.[n] ? "☑" : "☐")))
             .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(o)))))
         .when(hasCustom && Boolean(this.promptInput), (row) => row.child(h_flex().gap(6).items_center()
-          .child(div().flex_1().child(Input.new(this.promptInput).text_size(12.5)))
+          .child(div().flex_1().on_mouse_up("left", () => { this.press = null; }).child(Input.new(this.promptInput).text_size(12.5)))
           .child(this.button("po-custom-send", "Send", (_e, cx) => {
             const v = this.promptInput.value().trim();
             if (!v) return;
@@ -2432,7 +2434,7 @@ export default class Chat extends View {
         await this.clearAgyTuiQueue(target, snapshot.length, cx);
         for (const msg of remaining) {
           if (this.term !== target) break;
-          await hc(["send", target, msg]).catch(() => null);
+          await hc(["send", "--", target, msg]).catch(() => null);
           await sleep(cx, 140);
         }
       } finally {
@@ -2464,7 +2466,7 @@ export default class Chat extends View {
         } else {
           await this.clearAgyTuiQueue(target, snapshot.length, cx);
           if (this.term !== target) return;
-          await hc(["send", target, chosen]).catch(() => null);
+          await hc(["send", "--", target, chosen]).catch(() => null);
           await sleep(cx, 120);
           if (this.term !== target) return;
           await hc(["keys", target, "alt+m"]).catch(() => null);
@@ -2472,7 +2474,7 @@ export default class Chat extends View {
             await sleep(cx, 280);
             for (const msg of remaining) {
               if (this.term !== target) break;
-              await hc(["send", target, msg]).catch(() => null);
+              await hc(["send", "--", target, msg]).catch(() => null);
               await sleep(cx, 140);
             }
           }
@@ -2697,9 +2699,50 @@ export default class Chat extends View {
   // Images are drawn from Herdr's folder, so the shown ones are copied there first.
   cacheShown(cx) {
     const { start, ents } = this.shown();
+    this.findFiles(ents.slice(start), cx);
     for (const e of ents.slice(start)) {
       for (const img of [...(e.images ?? []), ...(e.items ?? []).flatMap((i) => i.images)]) this.cache(img, cx);
     }
+  }
+
+  // Looks up the files each message names, once, from the folder the agent is in
+  // when the message is first shown: a later one may name a new file, or the
+  // same name elsewhere.
+  findFiles(entries, cx) {
+    const on = machineOf(this.term), id = `${this.gen} ${on}`;
+    if (this.fileLinks?.id !== id) this.fileLinks = { id, messages: new Map() };
+    const { messages } = this.fileLinks, asked = [];
+    for (const e of entries) {
+      if ((e.kind !== "assistant" && e.kind !== "user") || !e.text) continue;
+      const message = messages.get(e.key) ?? { length: 0, files: new Map(), drawn: new Map() };
+      if (message.length === e.text.length) continue;
+      message.length = e.text.length;
+      message.drawn.clear();
+      messages.set(e.key, message);
+      const names = fileNames(e.text).filter((name) => !message.files.has(name));
+      if (names.length) asked.push({ message, names });
+    }
+    if (!asked.length) return;
+    const term = this.terminal(), folder = term?.foreground?.cwd ?? term?.cwd ?? "/";
+    cx.spawn(async (cx) => {
+      const r = await exec("sh", ["-c", FIND_FILES, "sh", folder, ...[...new Set(asked.flatMap((a) => a.names))].slice(0, 300)], { on }).catch(() => null);
+      const lines = r?.stdout.split("\n") ?? [], found = new Map();
+      for (let i = 0; i + 1 < lines.length; i += 2) found.set(lines[i], lines[i + 1]);
+      if (!found.size) return;
+      for (const { message, names } of asked) {
+        for (const name of names) if (found.has(name)) message.files.set(name, found.get(name));
+        message.drawn.clear();
+      }
+      cx.notify();
+    });
+  }
+
+  // A message's text as it is drawn: the files it names are links.
+  withFileLinks(e, text) {
+    const message = this.fileLinks?.messages.get(e.key);
+    if (!message) return text;
+    if (!message.drawn.has(text)) message.drawn.set(text, keepTildes(linkFiles(text, message.files)));
+    return message.drawn.get(text);
   }
 
   cache(img, cx, on = machineOf(this.term)) {
@@ -2881,7 +2924,8 @@ export default class Chat extends View {
         throw new Error("The Codex process changed; message was not sent.");
       }
     }
-    const r = await exec("hc", ["send", ...(options.idleOnly ? ["--if", "idle"] : []), target, message], { timeout: 180000 });
+    // After "--" a message that starts with a dash isn't read as an option.
+    const r = await exec("hc", ["send", ...(options.idleOnly ? ["--if", "idle"] : []), "--", target, message], { timeout: 180000 });
     this.error = r.code === 0 ? null : r.stderr.trim() || "send failed";
     const kind = agentKind(this.terminal());
     if (r.code === 0 && options.steer && (kind === "claude" || kind === "agy")
@@ -2907,7 +2951,8 @@ export default class Chat extends View {
     this.error = null;
     cx.spawn(async (cx) => {
       try {
-        const task = [...files.map(shellEscape), text].filter(Boolean).join(" ");
+        // Herdr passes the task to the agent as an argument; the space keeps "- x" from being read as an option.
+        const task = [...files.map(shellEscape), text].filter(Boolean).join(" ").replace(/^-/, " -");
         const recent = (shared("chat.recent") ?? []).filter((x) => !(x.folder === folder && x.machine === machine));
         setShared("chat.recent", [{ folder, machine }, ...recent].slice(0, 6));
         setShared("chat.kind", kind);
@@ -3063,7 +3108,21 @@ export default class Chat extends View {
   button(id, text, action, t, primary) {
     return div().id(id).flex_none().px(10).py(5).rounded(8).cursor_pointer().text_size(12)
       .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-      .hover((s) => s.opacity(0.85)).on_click(action).child(text);
+      .hover((s) => s.opacity(0.85)).on_click((event, cx) => { this.press = null; action(event, cx); }).child(text);
+  }
+
+  // A click beside the messages puts the cursor in the message box. A drag or
+  // a double click selects text instead, and what handles a click itself
+  // (buttons, images, other inputs) clears `press`.
+  focusOnClick(el) {
+    return el.on_mouse_down("left", (event) => { this.press = event.click_count === 1 ? event.position : null; })
+      .on_mouse_up("left", (event, cx) => {
+        const from = this.press;
+        this.press = null;
+        if (!from || Math.hypot(event.position.x - from.x, event.position.y - from.y) > 3) return;
+        this.input.focus();
+        cx.notify();
+      });
   }
 
   img(ref, t, maxW = 540, maxH = 390) {
@@ -3075,9 +3134,12 @@ export default class Chat extends View {
     const k = Math.min(1, maxW / c.w, maxH / c.h);
     const width = Math.round(c.w * k), height = Math.round(c.h * k);
     return div().id(`img-${ref}`).w(width + 2).h(height + 2).flex_none().cursor_pointer().rounded(8).overflow_hidden().border_1().border_color(t.border)
-      .on_click(() => openOverlay({ mod: "chat-file", kind: "window",
-        key: `chat-image-${ref}`, width: 900, height: 680, frame: "none",
-        props: { image: c.rel, imagePath: c.abs, imageWidth: c.w, imageHeight: c.h, title: c.abs.split("/").pop() } }))
+      .on_click(() => {
+        this.press = null;
+        openOverlay({ mod: "chat-file", kind: "window",
+          key: `chat-image-${ref}`, ...imageWindow(c), frame: "none",
+          props: { image: c.rel, imagePath: c.abs, imageWidth: c.w, imageHeight: c.h, title: c.abs.split("/").pop() } });
+      })
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
         const at = e?.position ? { x: Math.round(e.position.x), y: Math.round(e.position.y) } : undefined;
@@ -3162,7 +3224,7 @@ export default class Chat extends View {
               .when(Number.isFinite(file.bytes), el => el.child(div().text_size(10.5).text_color(t.dim)
                 .child(file.bytes < 1024 ? `${file.bytes} B` : `${Math.round(file.bytes / 1024)} KB`))))))))
         .when(Boolean(e.text), el => el.child(v_flex().w_auto().max_w(max).min_w(0).flex_none().px(14).py(10).rounded(14).bg(settings().dark ? "#4e3087" : "#ede5fa").text_size(14).line_height("22px")
-          .child(this.markdown(e.key, emojify(e.text)))))
+          .child(this.markdown(e.key, this.withFileLinks(e, emojify(e.text))))))
         .child(h_flex().h(24).gap(4).when(on, (el) => el
           .child(this.tinyButton(`copyu-${e.key}`, this.copied === `u-${e.key}` ? "check" : "copy", "Copy", (_e, cx) => this.copyOut(e.text, `u-${e.key}`, cx), t))
           .child(this.tinyButton(`edit-${e.key}`, "edit", "Edit and send again", (_e, cx) => { this.input.set_value(""); this.input.replace(e.text); this.input.focus(); cx.notify(); }, t))));
@@ -3941,7 +4003,7 @@ export default class Chat extends View {
             .child(q.multi && q.boxes?.[n] ? (q.checked?.[n] ? "☑" : "☐") : String(n + 1)))
           .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(o)))))
         .when(hasCustom && Boolean(this.promptInput), (row) => row.child(h_flex().gap(6).items_center()
-          .child(div().flex_1().child(Input.new(this.promptInput).text_size(12.5)))
+          .child(div().flex_1().on_mouse_up("left", () => { this.press = null; }).child(Input.new(this.promptInput).text_size(12.5)))
           .child(this.button("choice-custom-send", "Send", (_e, cx) => {
             const v = this.promptInput.value().trim();
             if (!v) return;
@@ -4019,7 +4081,7 @@ export default class Chat extends View {
       .on_click((event, cx) => { cx.stop_propagation(); action(event, cx); }).child(text);
     const focusComposer = (_event, cx) => { cx.stop_propagation(); this.input.focus(); cx.notify(); };
     const card = v_flex().id("composer-card").w_full().max_w(900).rounded(18).border(0.5).border_color(settings().dark || this.inputFocused ? t.input : t.border)
-      .on_click(focusComposer)
+      .on_click(focusComposer).on_mouse_up("left", () => { this.press = null; })
       .bg(settings().dark ? t.background : "#00000000").when(settings().dark, el => el.shadow_sm())
       .when(this.attach.length > 0, (el) => el.child(h_flex().px(12).pt(12).gap(8).flex_wrap()
         .on_click((_event, cx) => cx.stop_propagation())
@@ -4194,7 +4256,7 @@ export default class Chat extends View {
           .hover((s) => s.opacity(0.88)).on_click(() => this.closeChat()).child("Close chat"))))
       .when(!this.dialog, (el) => el.child(this.header(term, t))
         .child(h_flex().flex_1().min_h(0)
-          .child(v_flex().flex_1().min_w(0).h_full().child(this.body(t)).child(this.footer(term, t)))
+          .child(this.focusOnClick(v_flex().id("chat-column").flex_1().min_w(0).h_full()).child(this.body(t)).child(this.footer(term, t)))
           .when(this.side.open, (el) => el.child(this.sidePane(t)))))
       .when(this.dialog, (el) => el.child(this.newChat(t)).child(this.footer(term, t)));
   }

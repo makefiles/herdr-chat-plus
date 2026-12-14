@@ -4,7 +4,8 @@ import {runInNewContext} from 'node:vm';
 import {test} from 'node:test';
 const source=readFileSync(new URL('../mods/chat-file/main.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export default class ChatFile/,'class ChatFile').replace(/export /g,'');
 const p={imageWidth:1000,imageHeight:500};
-const {imageFit,imageBounds,ChatFile}=runInNewContext(source+'\n({imageFit,imageBounds,ChatFile})',{View:class {},props:()=>p});
+let zoom=1;
+const {imageFit,imageBounds,unzoom,ChatFile}=runInNewContext(source+'\n({imageFit,imageBounds,unzoom,ChatFile})',{View:class {},props:()=>p,settings:()=>({zoom})});
 test('initial fit preserves aspect ratio and does not upscale small originals',()=>{
  assert.equal(imageFit({width:524,height:324},1000,500),.5);
  assert.equal(imageFit({width:900,height:680},100,50),1);
@@ -46,4 +47,17 @@ test('image preview window avoids outer rectangular clipping and exposes icon co
  assert.doesNotMatch(chatImgFn,/\.tooltip\(/);
  assert.doesNotMatch(previewImgFn,/\.tooltip\(/);
  assert.match(raw,/chat_image_copy/);
+});
+test('an image too big for the small window opens in most of the app window',()=>{
+ const size=readFileSync(new URL('../mods/chat/image-size.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
+ const imageWindow=runInNewContext(size+'\nimageWindow',{});
+ assert.equal(imageWindow({w:1280,h:400}).width,.9);assert.equal(imageWindow({w:300,h:900}).height,.9);
+ assert.equal(imageWindow({w:830,h:576}).width,900);
+});
+test('sizes and pointer positions are read at zoom 1, so a zoomed app still fits the whole image',()=>{
+ zoom=1.2;
+ const size=unzoom({width:1200,height:600}),at=unzoom({x:120,y:60});zoom=1;
+ assert.equal(size.width,1000);assert.equal(size.height,500);assert.equal(at.x,100);assert.equal(at.y,50);
+ const raw=readFileSync(new URL('../mods/chat-file/main.js',import.meta.url),'utf8');
+ assert.doesNotMatch(raw.replace(/unzoom\(event\.(local_)?position\)/g,''),/event\.(local_)?position\.(x|y)/);
 });

@@ -65,9 +65,9 @@ test('automatic delivery uses an atomic idle guard; Send now uses the normal ste
  const calls=[],fn=delivery(async args=>{calls.push(args);return {code:0};});
  const chat={term:'mini/t1',terminal:()=>({status:'working',foreground:{pid:42}})};const cx={notify(){}};
  assert.equal(await fn.call(chat,'later',[],cx,{idleOnly:true,valid:()=>true}),true);
- assert.deepEqual(calls[0],['send','--if','idle','mini/t1','later']);
+ assert.deepEqual(calls[0],['send','--if','idle','--','mini/t1','later']);
  await fn.call(chat,'now',[],cx,{steer:true,valid:()=>true});
- assert.deepEqual(calls[1],['send','mini/t1','now']);
+ assert.deepEqual(calls[1],['send','--','mini/t1','now']);
 });
 test('a session change during attachment upload prevents sending into the new session',async()=>{
  let valid=true;const calls=[];
@@ -92,7 +92,7 @@ test('a terminal without a foreground PID sends only while its verified Codex pr
  assert.deepEqual(calls,[]);
  observed='42:start';
  assert.equal(await send.call(chat,'message',[],cx),true);
- assert.deepEqual(calls,[['send','t1','message']]);
+ assert.deepEqual(calls,[['send','--','t1','message']]);
 });
 test('Enter while idle dispatches immediately and shows only an optimistic message, not a queue',async()=>{
  const {chat,context,cx,tasks,calls}=make();context.status='idle';let draft='send directly';

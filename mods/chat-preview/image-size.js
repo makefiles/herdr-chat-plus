@@ -24,6 +24,10 @@ if b[:2] == b"\\xff\\xd8":
 sys.exit(1)
 `;
 
+// The size of the window a clicked image opens in: most of Herdr's window,
+// unless the image is small enough to show in full in a small one.
+export const imageWindow = ({ w, h }) => (w > 830 || h > 576 ? { width: 0.9, height: 0.9 } : { width: 900, height: 680 });
+
 export async function imageSize(path) {
   const r = await exec("python3", ["-c", SIZE, path]);
   const [w, h] = r.stdout.trim().split(" ").map(Number);

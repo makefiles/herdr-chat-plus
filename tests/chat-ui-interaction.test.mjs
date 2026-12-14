@@ -19,7 +19,7 @@ function setup(dark=true){
  }
  let opened=0;const t={background:'#111',surface:'#222',border:'#333',foreground:'#eee',muted:'#aaa',dim:'#888',raised:'#444'};
  const context={View:class{},appWindow:()=>({platform:'macos'}),div:()=>element('div'),v_flex:()=>element('column'),h_flex:()=>element('row'),image:()=>element('image'),settings:()=>({dark}),theme:()=>t,splitMarkdownTables,
- TextView:{markdown:()=>element('markdown')},openOverlay:()=>opened++};
+ TextView:{markdown:()=>element('markdown')},openOverlay:()=>opened++,imageWindow:()=>({})};
  const renderTable=runInNewContext(tables+'\nrenderTable',context);
  const Chat=runInNewContext(main+'\nChat',{...context,renderTable});
  const view=Object.assign(Object.create(Chat.prototype),{attach:[],images:{}});
@@ -51,4 +51,16 @@ test('non-reply Markdown tables also receive rounded borders and corner-safe bod
 });
 test('code fences containing pipes keep their native Markdown code rendering',()=>{
  const s=setup();assert.equal(s.view.markdown('code','```text\n| A | B |\n| - | - |\n```').type,'markdown');
+});
+test('a click on the chat background focuses the message box; drags, double clicks and handled clicks do not',()=>{
+ const s=setup(),on={};let focused=0;s.view.input={focus(){focused++;}};
+ const el={on_mouse_down(_button,fn){on.down=fn;return el;},on_mouse_up(_button,fn){on.up=fn;return el;}};
+ const cx={notify(){},stop_propagation(){}};s.view.focusOnClick(el);
+ const click=(x=10,count=1,between=()=>{})=>{on.down({click_count:count,position:{x:10,y:10}});between();on.up({position:{x,y:10}},cx);return focused;};
+ assert.equal(click(),1);
+ assert.equal(click(60),1,'drag');assert.equal(click(10,2),1,'double click');
+ assert.equal(click(10,1,()=>s.view.button('b','B',()=>{},s.t).handlers.click({},cx)),1,'button');
+ s.view.images.pic={rel:'a.png',abs:'/a.png',w:100,h:80};
+ assert.equal(click(10,1,()=>s.view.img('pic',s.t).handlers.click({},cx)),1,'image');
+ on.up({position:{x:10,y:10}},cx);assert.equal(focused,1,'a release without a press');
 });
