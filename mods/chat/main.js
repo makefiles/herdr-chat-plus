@@ -23,6 +23,7 @@ import { bindingKey, chooseBinding } from "./binding.js";
 import { Tail, locate, agentKind, machineOf, codexProcess } from "./source.js";
 import { catalog, launchArgv, modelName, switchModel, CLAUDE_EFFORTS } from "./models.js";
 import { emojify, emojiMatches } from "./emoji.js";
+import { PROJECT_PATHS, FOLDER_PATHS, splitMention, pathList, matchPaths, matchFolder } from "./mentions.js";
 import { parsePrompt, choose, toggleChoice, menuAtBottom } from "./prompt.js";
 import { loadCommands, matchCommands } from "./commands.js";
 import { askSide, sessionOf, control, listSessions, listAgySessions, askCodexSide, codexCalls } from "./sdk.js";
@@ -373,6 +374,8 @@ export default class Chat extends View {
         { keystroke: MAC ? "cmd-f" : "ctrl-f", action: "chat_search", context: "ChatRoot" },
         { keystroke: "escape", action: "chat_search_close", context: "ChatSearch" },
         { keystroke: "escape", action: "chat_menu_escape", context: "ChatPanel > Input" },
+        { keystroke: "tab", action: "chat_menu_tab", context: "ChatMenu > Input" },
+        { keystroke: "tab", action: "chat_menu_tab", context: "ChatMenuNav > Input" },
         { keystroke: "escape", action: "chat_menu_escape", context: "ChatMenu > Input" },
         { keystroke: "escape", action: "chat_menu_escape", context: "ChatMenuNav > Input" },
         { keystroke: "up", action: "chat_menu_up", context: "ChatPanel > Input" },
@@ -642,7 +645,9 @@ export default class Chat extends View {
   }
 
   // While the agent works: the reply it's writing, read off its terminal a few
-  // times a second, until the log has it.
+  // times a second, less often on another machine, until the log has it.
+  followMs() { return machineOf(this.term) ? 350 : 150; }
+
   follow(kind, cx, graceMs = 0) {
     if (kind !== "codex" && kind !== "claude") {
       const loop = (this.streamLoop = {});
@@ -655,7 +660,7 @@ export default class Chat extends View {
           const fresh = text && !this.logged(text);
           const run = now?.kind === "run" ? now : fresh ? null : this.running;
           if (text !== this.stream || JSON.stringify(run) !== JSON.stringify(this.running)) { this.stream = text; this.running = run; cx.notify(); }
-          await sleep(cx, 350);
+          await sleep(cx, this.followMs());
         }
         if (this.streamLoop === loop) {
           await this.flushTail(cx);
@@ -700,7 +705,7 @@ export default class Chat extends View {
         if (this.streamLoop !== loop || !this.chatVisible()) break;
         const handoff = (this.codexHandoff ??= typeof CodexHandoff === "function" ? new CodexHandoff() : null);
         const snap = r ? liveSnapshot(r.stdout, kind) : null;
-        if (!handoff) { await sleep(cx, 350); continue; }
+        if (!handoff) { await sleep(cx, this.followMs()); continue; }
         let res = handoff.update(snap, handoffOpts());
         this.tracer?.record("follow_frame", {
           sig: `${res.reason}|${res.shouldDrainBeforeDrop}|${snap?.item?.kind ?? "none"}|${snap?.blockOrdinal ?? 0}|${snap?.workedAfterAt ?? false}|${snap?.statusAfterAt ?? false}|${turnState()?.stage ?? "none"}|${res.streamText?.length ?? 0}`,
@@ -746,7 +751,7 @@ export default class Chat extends View {
           this.running = nextRun;
           cx.notify();
         }
-        await sleep(cx, 350);
+        await sleep(cx, this.followMs());
       }
       if (this.streamLoop === loop) {
         loop.exiting = true;
@@ -1032,7 +1037,8 @@ export default class Chat extends View {
   }
 
   // The @ menu, as in Claude and ChatGPT: after an @, the files and folders
-  // of the agent's project whose paths match, to mention one by its path.
+  // of the agent's project whose paths match, to mention one by its path. A
+  // path being typed ("~/", "/", "src/") lists that folder first.
   updateMention(cx) {
     const v = this.input.value().replace(/\r?\n$/, "");
     const m = !this.dialog && !this.slash() && this.mentionClosed !== v ? /(^|\s)@([^\s@]*)$/.exec(v) : null;
@@ -1040,34 +1046,36 @@ export default class Chat extends View {
     const term = this.terminal();
     const folder = term?.foreground?.cwd ?? term?.cwd;
     if (!folder) return;
-    const start = m.index + m[1].length;
-    const show = () => {
-      const q = m[2].toLowerCase();
-      const files = this.fileList?.paths ?? [];
-      const score = (p) => {
-        const l = p.toLowerCase(), base = l.split("/").filter(Boolean).pop() ?? l;
-        return !q ? 0 : base.startsWith(q) ? 0 : base.includes(q) ? 1 : l.includes(q) ? 2 : 9;
-      };
-      const items = files.map((p) => [score(p), p]).filter(([sc]) => sc < 9).sort((a, b) => a[0] - b[0] || a[1].length - b[1].length || a[1].localeCompare(b[1])).slice(0, 50).map(([, p]) => p);
-      this.mention = { v, start, query: m[2], items, sel: 0, loading: !this.fileList };
-    };
-    show();
-    // The project's files: git's list (or a walk outside git), every 30 s at most.
-    if (this.fileList?.folder !== folder || Date.now() - this.fileList.at > 30000) {
-      if (this.listing) return;
-      this.listing = true;
-      cx.spawn(async (cx) => {
-        const r = await exec("sh", ["-c", `cd "$1" 2>/dev/null || exit 0
-          { git ls-files -co --exclude-standard 2>/dev/null || find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | sed 's|^./||'; } | head -20000`, "sh", folder], { on: machineOf(this.term) }).catch(() => ({ stdout: "" }));
-        const files = r.stdout.split("\n").filter(Boolean);
-        const dirs = new Set();
-        for (const f of files) { const parts = f.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/") + "/"); }
-        this.fileList = { folder, at: Date.now(), paths: [...dirs, ...files] };
-        this.listing = false;
-        if (this.mention) this.updateMention(cx);
-        cx.notify();
-      });
-    }
+    const query = m[2], { dir, name } = splitMention(query);
+    const inProject = !/^(?:~|\/|\.\.?\/)/.test(query);
+    const near = dir ? this.mentionList("folder", FOLDER_PATHS, [folder, dir], 5000, dir, cx) : null;
+    const project = inProject ? this.mentionList("project", PROJECT_PATHS, [folder], 30000, "", cx) : null;
+    const items = [...new Set([...(near ? matchFolder(near, dir, name) : []), ...(project ? matchPaths(project, query) : [])])]
+      .filter((path) => path !== query).slice(0, 50);
+    // A list arriving late must not move a highlight the person has moved.
+    const before = this.mention?.v === v ? this.mention : null;
+    const sel = before?.sel ? Math.max(0, items.indexOf(before.items[before.sel])) : 0;
+    this.mention = { v, start: m.index + m[1].length, query, items, sel,
+      loading: Boolean((dir && !near) || (inProject && !project)) };
+  }
+
+  // A listing for the @ menu, read again once it is `fresh` ms old; the old
+  // one shows meanwhile. Null until the first one arrives.
+  mentionList(slot, script, args, fresh, prefix, cx) {
+    const lists = (this.mentionLists ??= {}), on = machineOf(this.term);
+    const key = JSON.stringify([on, ...args]), known = lists[slot]?.key === key ? lists[slot] : null;
+    if (known && (known.loading || Date.now() - known.at < fresh)) return known.list;
+    const next = (lists[slot] = { key, list: known?.list ?? null, loading: true, at: 0 });
+    cx.spawn(async (cx) => {
+      const r = await exec("sh", ["-c", script, "sh", ...args], { on }).catch(() => ({ stdout: "" }));
+      next.list = pathList(r.stdout, prefix);
+      next.at = Date.now();
+      next.loading = false;
+      if (lists[slot] !== next || !this.mention) return;
+      this.updateMention(cx);
+      cx.notify();
+    });
+    return next.list;
   }
 
   mentionMenu() {
@@ -1080,6 +1088,7 @@ export default class Chat extends View {
     if (!e || !path) return;
     this.mention = null;
     this.replaceComposerTail(e.start, "@" + path + (path.endsWith("/") ? "" : " "));
+    if (path.endsWith("/")) this.updateMention(cx);
     this.input.focus();
     cx.notify();
   }
@@ -3395,6 +3404,11 @@ export default class Chat extends View {
       const next = hoverGeometry(event.bounds, viewport, width);
       if (JSON.stringify(next) !== JSON.stringify(this.diffHoverGeometry[id])) { this.diffHoverGeometry[id] = next; cx.notify(); }
     });
+    const card = HoverCard.new(`diff-hover-${id}`).w_auto().self_start().flex_none()
+      .open_delay(250).close_delay(250).anchor(geometry.anchor).trigger(trigger);
+    // Only files the pointer has been on get their diff: drawing every file's
+    // hidden diff made each redraw of the chat slow.
+    if (!this.diffHoverGeometry[id]) return card.content(div());
     const colors = {added:t.ansi2,removed:t.ansi1,hunk:t.ansi6,header:t.muted,context:t.foreground};
     const escape = text => text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
     const lines = diffLines(file), groups = diffGroups(lines);
@@ -3405,8 +3419,7 @@ export default class Chat extends View {
         .children(groups.map((group,index) => div().px(10).w_full().min_w(0).flex_none()
           .child(TextView.html(`hover-diff-${id}-${index}`,`<pre>${escape(group.text)}</pre>`).selectable(true).text_size(12).line_height("18px").text_color(colors[group.kind])
             .when(Boolean(settings().font_family),el=>el.font_family(settings().font_family))))));
-    return HoverCard.new(`diff-hover-${id}`).w_auto().self_start().flex_none()
-      .open_delay(250).close_delay(250).anchor(geometry.anchor).trigger(trigger).content(content);
+    return card.content(content);
   }
 
   changeBlock(entry, t) {
@@ -3660,6 +3673,14 @@ export default class Chat extends View {
       .content(menu);
   }
 
+  // Measured heights of this conversation's entries, at this width and text
+  // size. Opening a summary closes another one that may be out of view.
+  entryHeights() {
+    const look = settings(), key = [this.gen, this.width, look.zoom, look.font_size, look.font_family, this.summaryOpen].join();
+    if (this.measured?.key !== key) this.measured = { key, id: (this.measured?.id ?? 0) + 1, heights: new Map() };
+    return this.measured;
+  }
+
   body(t) {
     this.settle();
     const { start, ents } = this.shown();
@@ -3691,6 +3712,10 @@ export default class Chat extends View {
     const unzoom = pixels => pixels / (Number(settings().zoom) || 1);
     // The conversation sits in a centered column as wide as the message card.
     const side = Math.max(18, Math.round((this.width - 900) / 2) + 16);
+    const { id: measure, heights } = this.entryHeights();
+    // Where the next entry starts, from the top of the view; NaN after one not
+    // measured yet, which keeps the ones below it drawn.
+    let y = this.viewH - this.contentH + this.off + 24;
     const content = v_flex().id("content").absolute().left(0).right(0).top(this.contentH > 0 ? this.viewH - this.contentH + this.off : 0).px(side).py(24).gap(0)
       .on_size_change((size, cx) => {
         const height = unzoom(size.height);
@@ -3718,7 +3743,16 @@ export default class Chat extends View {
         const tight = previous && ((["assistant", "tools", "thinking"].includes(previous.kind) && ["assistant", "tools", "thinking"].includes(entry.kind)) || entry.kind === "changes");
         const completed = entry.kind === "notice" && entry.event === "completed";
         const copyReply = copyAtChange.get(entry.key);
-        return v_flex().w_full().mt(index ? completed ? 0 : tight ? 8 : 18 : 0).child(entry.kind === "pending"
+        const margin = index ? completed ? 0 : tight ? 8 : 18 : 0, key = entry.key ?? `pending-${entry.index}`, height = heights.get(key);
+        const top = y + margin, bottom = y = top + height;
+        const box = v_flex().w_full().flex_none().mt(margin);
+        // Entries more than half a screen away are empty boxes of their measured
+        // height, so a redraw costs what is on screen, not the whole page. The
+        // newest entries still grow, and images change height when they load.
+        if (height != null && (bottom < -this.viewH / 2 || top > this.viewH * 1.5) && index < entries.length - 2 && entry.kind !== "pending"
+          && !entry.images?.length && !entry.items?.some(item => item.images?.length)) return box.h(height);
+        box.id(`fit-${measure}-${key}`).on_size_change(size => { heights.set(key, unzoom(size.height)); });
+        return box.child(entry.kind === "pending"
           ? this.queued(entry.message, entry.index, t) : copyReply
             ? v_flex().id(`copy-after-${entry.key}`).w_full().on_hover(this.hover(copyReply.key))
               .child(this.entry(entry, t, index === entries.length - 1, entries[index + 1]?.kind))
@@ -3997,6 +4031,7 @@ export default class Chat extends View {
         .on_action("chat_menu_up", (_e, cx) => this.menuKey({ keystroke: "up" }, cx))
         .on_action("chat_menu_down", (_e, cx) => this.menuKey({ keystroke: "down" }, cx))
         .on_action("chat_menu_left", (_e, cx) => this.menuKey({ keystroke: "left" }, cx))
+        .on_action("chat_menu_tab", (_e, cx) => this.menuKey({ keystroke: "tab" }, cx))
         .on_action("chat_menu_escape", (_e, cx) => this.menuKey({ keystroke: "escape" }, cx))
         .on_action("chat_menu_right", (_e, cx) => this.menuKey({ keystroke: "right" }, cx))
         .on_key_down((e, cx) => this.menuKey(e, cx))

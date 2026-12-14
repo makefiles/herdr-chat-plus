@@ -58,3 +58,61 @@ test('unchanged content and viewport dimensions do not schedule another redraw',
  s.elements.get('scroll').resize({height:600,width:900},s.cx);
  assert.equal(s.redraws(),0);
 });
+function conversation(off){
+ const s=setup(off);
+ const ents=Array.from({length:40},(_,i)=>({kind:'assistant',key:`e${i}`,text:`${i}`}));
+ let drawn=[];
+ Object.assign(s.view,{gen:1,contentH:0,shown:()=>({start:0,ents}),entry(e){drawn.push(e.key);return {};}});
+ const draw=()=>{drawn=[];s.view.body({});return drawn;};
+ const measure=()=>{for(const e of ents)if(e.key)s.elements.get(`fit-${s.view.measured.id}-${e.key}`).resize({height:292},s.cx);s.view.contentH=40*300+48;};
+ return {...s,ents,draw,measure};
+}
+test('entries away from the view are not drawn again once measured',()=>{
+ const s=conversation(0);
+ assert.equal(s.draw().length,40,'every entry is drawn until its height is known');
+ s.measure();
+ assert.deepEqual(s.draw(),['e37','e38','e39']);
+ s.view.off=6000;
+ const middle=s.draw();
+ assert.ok(middle.includes('e18')&&middle.includes('e19'),'what is in view is drawn');
+ assert.ok(middle.includes('e38')&&middle.includes('e39'),'the newest entries can still grow');
+ assert.ok(middle.length<10);
+});
+test('the first draw, before the view has a size, draws every entry',()=>{
+ const s=conversation(0);s.view.viewH=0;
+ assert.equal(s.draw().length,40);
+});
+test('images keep their entries drawn, and a new width measures everything again',()=>{
+ const s=conversation(0);s.ents[3].images=[{}];s.ents[4].items=[{images:[{}]}];
+ s.draw();s.measure();
+ assert.deepEqual(s.draw().slice(0,2),['e3','e4']);
+ s.view.width=700;
+ assert.equal(s.draw().length,40);
+});
+test('a tall pending message above the view does not hide the entries after it',()=>{
+ const s=conversation(0);
+ s.ents.splice(20,0,{kind:'pending',index:0,message:{}});
+ s.view.queued=()=>({});
+ s.draw();s.measure();
+ s.elements.get(`fit-${s.view.measured.id}-pending-0`).resize({height:3000},s.cx);
+ s.view.contentH=40*300+3018+48;
+ const at=n=>s.view.viewH-s.view.contentH+s.view.off+24+n*300;
+ s.view.off=5700;
+ const top=at(20)+3018;
+ assert.ok(top>0&&top<600,'the entry after the message starts inside the view');
+ assert.ok(s.draw().includes('e20'));
+});
+test('an entry not measured yet keeps the ones below it drawn',()=>{
+ const s=conversation(0);s.draw();s.measure();
+ s.ents.splice(30,0,{kind:'assistant',key:'new',text:''});
+ const drawn=s.draw();
+ assert.ok(drawn.includes('new')&&drawn.includes('e30')&&!drawn.includes('e29'));
+});
+test('opening another summary measures the closed one again',()=>{
+ const s=conversation(0);s.draw();s.measure();
+ assert.equal(s.draw().length,3);
+ s.view.summaryOpen='e1';
+ assert.equal(s.draw().length,40);
+ s.measure();
+ assert.equal(s.draw().length,3);
+});

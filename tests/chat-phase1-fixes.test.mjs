@@ -18,6 +18,7 @@ const { emojify, emojiMatches } = await import(
   "data:text/javascript;base64," + Buffer.from(emojiCombined).toString("base64")
 );
 const { live } = await loadMod("../mods/chat/stream.js");
+const mentions = await loadMod("../mods/chat/mentions.js");
 
 const mainSource = readFileSync(new URL("../mods/chat/main.js", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?;\n/gm, "")
@@ -43,6 +44,7 @@ function makeChatClass(overrides = {}) {
     titleMatchesFile: () => true,
     sessionOf: () => "sid",
     notify: () => {},
+    ...mentions,
     ...overrides,
   });
   return { Chat, store };
@@ -173,8 +175,10 @@ test("emojifyInput, @mention and :emoji: preserve multiline newlines and /comman
     input,
     slash: () => null,
     terminal: () => ({ cwd: "/repo" }),
-    fileList: { folder: "/repo", at: Date.now(), paths: ["mods/chat/main.js", "README.md"] },
+    mentionLists: { project: { key: '[null,"/repo"]', at: Date.now(), list: mentions.pathList("mods/chat/main.js\nREADME.md") } },
   });
+
+  Object.defineProperty(chat, "term", { value: "t1" });
 
   // 1. @mention on line 2 preserves /review token and line 1 newline
   input.replace("@main");
@@ -201,6 +205,26 @@ test("emojifyInput, @mention and :emoji: preserve multiline newlines and /comman
   chat.emojifyInput();
   assert.equal(input.value(), `/review line one\nline two @mods/chat/main.js ${rocket.char} 👍`);
   assert.equal(input.tokens().length, 1);
+});
+
+test("a folder list arriving late keeps the highlighted path highlighted", async () => {
+  const { Chat } = makeChatClass({ exec: async () => ({ stdout: "a.js\nb.js\n" }) });
+  const input = makeTokenAwareInput();
+  const tasks = [];
+  const cx = { notify() {}, spawn(fn) { tasks.push(() => fn(cx)); } };
+  const chat = Object.assign(Object.create(Chat.prototype), {
+    dialog: false, input, slash: () => null, terminal: () => ({ cwd: "/repo" }),
+    mentionLists: { project: { key: '[null,"/repo"]', at: Date.now(), list: mentions.pathList("src/b.js\nsrc/c.js") } },
+  });
+  Object.defineProperty(chat, "term", { value: "t1" });
+  input.replace("@src/");
+  chat.updateMention(cx);
+  chat.menuKey({ keystroke: "down" }, { ...cx, stop_propagation() {} });
+  const picked = chat.mention.items[chat.mention.sel];
+  assert.equal(picked, "src/c.js");
+  await tasks.shift()();
+  assert.deepEqual([...chat.mention.items], ["src/a.js", "src/b.js", "src/c.js"]);
+  assert.equal(chat.mention.items[chat.mention.sel], picked);
 });
 
 test("stream.js live() stops at an empty Codex › prompt without scraping bullets below the composer", () => {
