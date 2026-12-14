@@ -3687,18 +3687,21 @@ export default class Chat extends View {
     const lastRendered = rendered.at(-1);
     const streamMt = !lastRendered ? 0 : ["assistant", "tools", "thinking"].includes(lastRendered.kind) ? 8 : 18;
     const runMt = streamText ? 8 : streamMt;
+    // Herdr measures events in window pixels, but placement uses pixels at zoom 1.
+    const unzoom = pixels => pixels / (Number(settings().zoom) || 1);
     // The conversation sits in a centered column as wide as the message card.
     const side = Math.max(18, Math.round((this.width - 900) / 2) + 16);
     const content = v_flex().id("content").absolute().left(0).right(0).top(this.contentH > 0 ? this.viewH - this.contentH + this.off : 0).px(side).py(24).gap(0)
       .on_size_change((size, cx) => {
-        if (size.height === this.contentH) { this.anchorCard = false; return; }
+        const height = unzoom(size.height);
+        if (height === this.contentH) { this.anchorCard = false; return; }
         // Position from the measured top, not the new bottom: height changes
         // must not move the whole page for a frame before this correction.
-        if ((this.off > 0 || this.anchorCard) && this.contentH > 0 && !this.earlier) this.off += size.height - this.contentH;
+        if ((this.off > 0 || this.anchorCard) && this.contentH > 0 && !this.earlier) this.off += height - this.contentH;
         this.anchorCard = false;
         this.earlier = false;
         this.grew = false;
-        this.contentH = size.height;
+        this.contentH = height;
         this.clamp();
         cx.notify();
       })
@@ -3729,11 +3732,12 @@ export default class Chat extends View {
 
     const scroll = div().id("scroll").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => {
-        if (this.viewH === size.height && this.width === size.width) return;
-        this.viewH = size.height; this.width = size.width; this.clamp(); cx.notify();
+        const height = unzoom(size.height), width = unzoom(size.width);
+        if (this.viewH === height && this.width === width) return;
+        this.viewH = height; this.width = width; this.clamp(); cx.notify();
       })
       .on_mouse_move(event => { this.chatBounds = event.bounds; })
-      .on_scroll_wheel((e, cx) => { this.off += e.delta.y; this.clamp(); cx.notify(); })
+      .on_scroll_wheel((e, cx) => { this.off += unzoom(e.delta.y); this.clamp(); cx.notify(); })
       .child(content);
 
     // A thin scroll thumb, and a way back to the newest message.
