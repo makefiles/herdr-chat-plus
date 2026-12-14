@@ -1389,6 +1389,7 @@ test("GPUI capability sandbox: Chat.init() + check(cx) never probes /tmp and res
           async read() { return []; }
         },
         locate: async () => sessionFile,
+        codexProcess: async () => ({ pid: 4242, key: "4242:Mon Nov 13 00:00:00 2026" }),
         resolveSession: async (_term, _screen, file) => ({ file, evidence: "test", matchCount: 1, subagent: false }),
         bindingKey,
         chooseBinding,

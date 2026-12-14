@@ -20,7 +20,7 @@ import { openChat as openConversation, showTerminal, presentationPane, presentat
 import { resolveSession } from "./session.js";
 import { codexTitleIdentity, titleMatchesFile } from "./title.js";
 import { bindingKey, chooseBinding } from "./binding.js";
-import { Tail, locate, agentKind, machineOf } from "./source.js";
+import { Tail, locate, agentKind, machineOf, codexProcess } from "./source.js";
 import { catalog, launchArgv, modelName, switchModel, CLAUDE_EFFORTS } from "./models.js";
 import { emojify, emojiMatches } from "./emoji.js";
 import { parsePrompt, choose, toggleChoice, menuAtBottom } from "./prompt.js";
@@ -1834,13 +1834,14 @@ export default class Chat extends View {
       return;
     }
     this.attention ??= new ChatAttention();
-    const identitySource = `${this.term}:${term?.foreground?.pid}`;
+    const identitySource = `${this.term}:${term?.foreground?.pid ?? term?.pid}`;
     if (this.sourceAddress !== identitySource) {
       const prevAddress = this.sourceAddress;
       this.sourceAddress = identitySource;
       this.sessionResolved = false;
       this.waitingForLog = false;
       this.binding = null;
+      this.codexProcessKey = null;
       this.bindingEpoch = (this.bindingEpoch ?? 0) + 1;
       this.gen++;
       this.file = null;
@@ -1892,7 +1893,7 @@ export default class Chat extends View {
       if (kind === "codex" || kind === "claude") this.ensureFollow(kind, cx, 0);
       else if (!this.streamLoop) this.follow(kind, cx);
     }
-    const sig = term && kind ? `${kind}:${term.address}:${term.foreground?.pid}` : null;
+    const sig = term && kind ? `${kind}:${identitySource}` : null;
     this.ticks++;
     const titleChanged = titleIdentity && !titleMatchesFile(titleIdentity, this.file);
     if (sig && !this.locating && (sig !== this.sig || titleChanged || this.ticks % 3 === 0 || !this.file)) {
@@ -1900,29 +1901,35 @@ export default class Chat extends View {
       const epoch = this.bindingEpoch;
       cx.spawn(async (cx) => {
         const capturedTitle = kind === "codex" ? codexTitleIdentity(term)?.prefix ?? null : null;
-        const stillCurrent = () => epoch === this.bindingEpoch
-          && `${this.term}:${this.terminal()?.foreground?.pid}` === identitySource
-          && (kind !== "codex" || (codexTitleIdentity(this.terminal())?.prefix ?? null) === capturedTitle);
+        const stillCurrent = () => {
+          const current = this.terminal();
+          return epoch === this.bindingEpoch
+            && `${this.term}:${current?.foreground?.pid ?? current?.pid}` === identitySource
+            && (kind !== "codex" || (codexTitleIdentity(current)?.prefix ?? null) === capturedTitle);
+        };
         try {
           let file = null;
           let waitingForLog = false;
+          const observed = kind === "codex" ? await codexProcess(term) : null;
+          if (!stillCurrent()) return;
+          if (kind === "codex" && !observed) throw new Error("Could not verify the Codex process");
+          const sessionTerm = observed && !term.foreground?.pid
+            ? { ...term, foreground: { ...term.foreground, cwd: term.foreground?.cwd ?? term.cwd, pid: observed.pid } } : term;
           if (kind !== "codex" || !capturedTitle) {
-            try { file = await locate(term, kind); }
+            try { file = await locate(sessionTerm, kind); }
             catch (error) { if (kind !== "codex") throw error; }
           }
           if (kind === "codex") {
-            // PID alone can be reused after an exit/reboot. Match its start
-            // time too before restoring a binding after mod/app reload.
-            const started = await exec("ps", ["-p", String(term.foreground.pid), "-o", "lstart="], { on: machineOf(term.address) });
-            if (started.code !== 0 || !started.stdout.trim()) throw new Error("Could not verify the Codex process");
-            const process = `${term.foreground.pid}:${started.stdout.trim()}`;
+            const process = observed.key;
             const key = bindingKey(this.owner, this.terminalId);
             const saved = key ? (shared("chat.bindings") ?? {})[key] : null;
             const titleIdentity = codexTitleIdentity(term);
             let previous = this.binding?.process === process ? this.binding : saved?.process === process ? saved : null;
             if (titleIdentity && previous && !titleMatchesFile(titleIdentity, previous.file)) previous = null;
             if (!stillCurrent()) return;
-            if (titleIdentity && this.file && !titleMatchesFile(titleIdentity, this.file)) {
+            if ((this.binding && this.binding.process !== process)
+              || (titleIdentity && this.file && !titleMatchesFile(titleIdentity, this.file))) {
+              this.codexProcessKey = null;
               this.gen++; this.file = null; this.t = null; this.sessionResolved = false;
               this.activeTail = null; this.streamLoop = null; this.stream = null; this.running = null;
               this.codexHandoff?.reset();
@@ -1930,8 +1937,12 @@ export default class Chat extends View {
             }
             this.binding = previous;
             const screen = titleIdentity ? { stdout: "" } : await hc(["read", term.address]);
-            const result = await resolveSession(term, screen.stdout, file, previous?.file);
+            const result = await resolveSession(sessionTerm, screen.stdout, file, previous?.file);
+            if (!term.foreground?.pid && (await codexProcess(term))?.key !== process) {
+              throw new Error("The Codex process changed while identifying the conversation");
+            }
             if (!stillCurrent()) return;
+            this.codexProcessKey = process;
             waitingForLog = result.evidence === "title" && result.matchCount === 0 && !result.subagent;
             const next = chooseBinding(previous, result, process);
             this.binding = next;
@@ -1959,7 +1970,9 @@ export default class Chat extends View {
           if (!stillCurrent()) return;
           // A transient read/probe failure does not invalidate a verified
           // binding in this live process. New instances wait for verification.
-          if (kind === "codex" && !this.binding) {
+          if (kind === "codex" && (!this.binding || !term.foreground?.pid)) {
+            this.binding = null;
+            this.codexProcessKey = null;
             this.sessionResolved = false;
             this.gen++; this.file = null; this.t = null;
             this.activeTail = null; this.streamLoop = null; this.stream = null; this.running = null;
@@ -2223,7 +2236,8 @@ export default class Chat extends View {
     const verified = ["codex", "claude", "agy"].includes(kind) && (kind !== "codex" || (this.sessionResolved
       && (!title || !this.file || titleMatchesFile(title, this.file))));
     return {
-      scope: verified ? outboxScope(term, session) : null,
+      scope: verified ? outboxScope(term, session,
+        term?.foreground?.pid ?? (kind === "codex" ? Number(this.codexProcessKey?.split(":")[0]) : null)) : null,
       status: this.idleAsk ? "blocked" : term?.status,
       turn: term?.turn,
       answering: Boolean(this.t?.pendingQuestion),
@@ -2704,7 +2718,12 @@ export default class Chat extends View {
   }
 
   send(cx) {
-    if (agentKind(this.terminal()) === "codex") {
+    const kind = agentKind(this.terminal());
+    if (!this.dialog && !kind) {
+      this.error = "The agent is no longer running; your draft was kept.";
+      return cx.notify();
+    }
+    if (kind === "codex") {
       const identity = codexTitleIdentity(this.terminal());
       if (!this.sessionResolved || (identity && this.file && !titleMatchesFile(identity, this.file))) return;
     }
@@ -2776,7 +2795,10 @@ export default class Chat extends View {
             if (!this.pending.length) this.codexHandoff?.cancelUserSend();
           }
         }
-      } catch {
+      } catch (error) {
+        this.error = error?.message ?? "send failed";
+        // Give the text back, unless something new is being written.
+        if (!this.input.value() && !this.attach.length) { this.input.replace(text); this.attach = attachments; }
         if (directPending) {
           this.pending = this.pending.filter((p) => p !== directPending);
           if (!this.pending.length) this.codexHandoff?.cancelUserSend();
@@ -2791,6 +2813,15 @@ export default class Chat extends View {
 
   async deliver(text, files, cx, options = {}) {
     const target = options.target ?? this.term;
+    const terminal = this.terminal();
+    const terminalKind = agentKind(terminal);
+    if (!terminalKind || (this.codexProcessKey && terminalKind !== "codex")) {
+      throw new Error("The Codex process changed; message was not sent.");
+    }
+    const expectedProcess = terminalKind === "codex" ? this.codexProcessKey : null;
+    if (terminalKind === "codex" && !terminal.foreground?.pid && !expectedProcess) {
+      throw new Error("Could not verify the Codex process; message was not sent.");
+    }
     if (options.valid && !options.valid()) throw new Error("The conversation changed; message remains queued.");
     if (/^\/(?:resume|fork|new|clear|reset)(?:\s|$)/.test(text)) {
       this.side = { open: false, items: [], off: 0, viewH: 0, contentH: 0 };
@@ -2833,6 +2864,13 @@ export default class Chat extends View {
         throw error;
       }
       if (!options.valid()) throw new Error("The conversation changed; message remains queued.");
+    }
+    if (expectedProcess) {
+      const current = this.terminal();
+      if (current?.address !== target || (await codexProcess(current))?.key !== expectedProcess
+        || this.term !== target || this.codexProcessKey !== expectedProcess || (options.valid && !options.valid())) {
+        throw new Error("The Codex process changed; message was not sent.");
+      }
     }
     const r = await exec("hc", ["send", ...(options.idleOnly ? ["--if", "idle"] : []), target, message], { timeout: 180000 });
     this.error = r.code === 0 ? null : r.stderr.trim() || "send failed";
@@ -4102,7 +4140,7 @@ export default class Chat extends View {
           .child(this.button("identify-retry", "Check again", (_e, cx) => { this.sig = null; this.check(cx); cx.notify(); }, t).w_auto().px(16).py(9).text_size(14)))
         .child(v_flex().gap(4).items_center().text_center().text_size(12).text_color(t.muted)
           .child("We couldn’t identify this conversation automatically.")
-          .child("Run /status in TUI, leave the result visible, then return and check again."))
+          .child("Run /status in TUI, select the Session tab if shown, then return and check again."))
         .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.dim).child(String(this.error))));
     }
     return v_flex().id("root").size_full().bg(t.background).rounded_b(9).overflow_hidden().text_color(t.foreground).text_size(14)

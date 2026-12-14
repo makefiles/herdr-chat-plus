@@ -9,6 +9,54 @@ import { readFileSync } from "node:fs";
 
 const source = readFileSync(new URL("../mods/chat/source.js", import.meta.url), "utf8");
 
+test("Codex lookup recovers the foreground PID without mistaking the shell for Codex", async () => {
+  const commands = [];
+  const code = source.replace(/^import .*;\n/gm, "").replace(/export /g, "");
+  const codexProcess = runInNewContext(`${code}\ncodexProcess`, {
+    exec: async (cmd, args, options) => {
+      commands.push([cmd, args.at(-1), options.on]);
+      return args.at(-1) === "72" ? { code: 0, stdout: "84: Fri Dec 11 16:30:12 2026\n" }
+        : { code: 1, stdout: "" };
+    },
+  });
+  const terminal = { address: "host/t1", state: "live", pid: 72, foreground: {} };
+  const process = await codexProcess(terminal);
+  assert.equal(process.pid, 84);
+  assert.equal(process.key, "84:Fri Dec 11 16:30:12 2026");
+  assert.equal(await codexProcess({ ...terminal, pid: 73 }), null);
+  assert.equal(await codexProcess({ ...terminal, pid: undefined }), null);
+  assert.deepEqual(commands, [["sh", "72", "host"], ["sh", "73", "host"]]);
+});
+
+test("the Codex lookup works with the ps of Linux and of macOS, and only finds one in the foreground", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-ps-"));
+  try {
+    // A ps that knows these columns only; macOS has no "sid" and prints the command's path.
+    writeFileSync(join(dir, "ps"), `#!/bin/sh
+case "$*" in
+  "-p 72 -o tpgid=") echo "  80" ;;
+  "-e -o pid= -o pgid= -o tpgid= -o comm=") cat "$TABLE" ;;
+  "-p 84 -o lstart=") echo "Fri Dec 11 16:30:12 2026" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+    const code = source.replace(/^import .*;\n/gm, "").replace(/export /g, "");
+    const look = async (table) => {
+      writeFileSync(join(dir, "table"), table);
+      const exec = async (cmd, args) => {
+        try { return { code: 0, stdout: execFileSync(cmd, args, { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TABLE: join(dir, "table") } }) }; }
+        catch { return { code: 1, stdout: "" }; }
+      };
+      return (await runInNewContext(`${code}\ncodexProcess`, { exec })({ address: "t1", state: "live", pid: 72 }))?.pid ?? null;
+    };
+    const shell = "   72    72    80 bash\n   80    80    80 node\n";
+    assert.equal(await look(`${shell}   84    80    80 codex\n   91    91    91 codex\n`), 84);
+    assert.equal(await look(`${shell}   84    80    80 /opt/homebrew/bin/codex\n`), 84);
+    assert.equal(await look(`${shell}   84    80    80 codex\n   85    80    80 codex\n`), null, "two of them");
+    assert.equal(await look(`${shell}   84    80    80 not-codex\n`), null);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 function createTailClass(chunkOverride = null) {
   let code = source.replace(/^import .*;\n/gm, "").replace(/export /g, "");
   if (chunkOverride != null) {

@@ -24,6 +24,17 @@ test('two child conversation anchors select child despite parent hint',()=>fixtu
 test('one matching line is insufficient',()=>fixture(({resolve})=>assert.equal(resolve('First distinctive child message with enough characters').file,null)));
 test('visible status panel identifies exact session; quoted ID alone does not',()=>fixture(({resolve,ids,files})=>{assert.equal(resolve(`Session: ${ids[1]}`).file,null);assert.equal(resolve(`Model: gpt-5\nSession: ${ids[1]}\nContext window: 30%`).file,files[1]);}));
 test('unknown or conflicting status IDs never select a candidate',()=>fixture(({resolve,ids})=>assert.equal(resolve(`Model: gpt-5\nSession: ${ids[0]}\nSession: ${ids[1]}\nContext window: 30%`).file,null)));
+test('the tabbed status identifies only the session ID inside the current Session tab',()=>fixture(({resolve,ids,files})=>{
+ const header='  >_ Session status                         v0.177.1\n\n   Overview   Configuration   Session\n\n';
+ const session=`  Thread name:         Example\n  Collaboration mode:  Default\n  Session:             ${ids[1]}\n`;
+ const footer='\n  ←/→ tabs · ↑/↓/j/k select · c copy all · u usage settings · esc close';
+ assert.equal(resolve(`Session: ${ids[0]}\n`+header+session+footer).file,files[1]);
+ assert.equal(resolve(header+session+'\n  ←→ ↑/↓/j/k c all u usage esc').file,files[1]);
+ assert.equal(resolve(header+session+footer+'\n\n › Ask Codex to do anything').file,null);
+ assert.equal(resolve(header+session).file,null);
+ assert.equal(resolve(header+'  Model: gpt-6\n  Context window: 30%\n'+footer+`\nSession: ${ids[0]}`).file,null);
+ assert.equal(resolve(header+session+`  Session: ${ids[0]}\n`+footer).file,null);
+}));
 test('reversed message order cannot identify a branch',()=>fixture(({resolve})=>assert.equal(resolve('Second distinctive child reply with enough characters\nFirst distinctive child message with enough characters').file,null)));
 test('two wrapped lines from one message cannot identify a branch',()=>fixture(({resolve})=>assert.equal(resolve('First distinctive child\nmessage with enough characters').file,null)));
 test('terminal title identifies a fork from only its unique UUID prefix with zero text',()=>fixture(({resolve,ids,files})=>{

@@ -1,7 +1,7 @@
 // Chat owns unsent messages; terminal-native queues cannot select one item to steer.
-export function outboxScope(term, session) {
-  return term?.state === "live" && term?.foreground?.pid && session
-    ? `${term.address.split("/").at(-1)}:${term.foreground.pid}:${session}` : null;
+export function outboxScope(term, session, pid = term?.foreground?.pid) {
+  return term?.state === "live" && pid && session
+    ? `${term.address.split("/").at(-1)}:${pid}:${session}` : null;
 }
 export const GATE_STALE_MS = 10000;
 

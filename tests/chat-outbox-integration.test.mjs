@@ -60,10 +60,10 @@ test('Enter while busy enqueues text and attachment snapshots without delivering
  attachment.name='changed';assert.equal(queued.attachments[0].name,'a.png');
 });
 const deliverySource=source.slice(source.indexOf('  async deliver('),source.indexOf('\n  // Starts one terminal'));
-const delivery=(hc,machineOf=()=>null,screen='')=>Function('hc','exec','agentKind','machineOf','shellEscape','menuAtBottom',`return ({${deliverySource.trim()}}).deliver`)(async args=>args[0]==='read'?{code:0,stdout:screen}:hc(args),async(command,args,options)=>{assert.equal(command,'hc');assert.equal(options.timeout,args[0]==='read'?90000:180000);if(args[0]==='read'){assert.equal(args.at(-1),'0');return {code:0,stdout:screen};}return hc(args);},()=> 'codex',machineOf,value=>value,menuAtBottom);
+const delivery=(hc,machineOf=()=>null,screen='',codexProcess)=>Function('hc','exec','agentKind','machineOf','shellEscape','menuAtBottom','codexProcess',`return ({${deliverySource.trim()}}).deliver`)(async args=>args[0]==='read'?{code:0,stdout:screen}:hc(args),async(command,args,options)=>{assert.equal(command,'hc');assert.equal(options.timeout,args[0]==='read'?90000:180000);if(args[0]==='read'){assert.equal(args.at(-1),'0');return {code:0,stdout:screen};}return hc(args);},()=> 'codex',machineOf,value=>value,menuAtBottom,codexProcess);
 test('automatic delivery uses an atomic idle guard; Send now uses the normal steering submission',async()=>{
  const calls=[],fn=delivery(async args=>{calls.push(args);return {code:0};});
- const chat={term:'mini/t1',terminal:()=>({status:'working'})};const cx={notify(){}};
+ const chat={term:'mini/t1',terminal:()=>({status:'working',foreground:{pid:42}})};const cx={notify(){}};
  assert.equal(await fn.call(chat,'later',[],cx,{idleOnly:true,valid:()=>true}),true);
  assert.deepEqual(calls[0],['send','--if','idle','mini/t1','later']);
  await fn.call(chat,'now',[],cx,{steer:true,valid:()=>true});
@@ -72,9 +72,27 @@ test('automatic delivery uses an atomic idle guard; Send now uses the normal ste
 test('a session change during attachment upload prevents sending into the new session',async()=>{
  let valid=true;const calls=[];
  const fn=delivery(async args=>{calls.push(args);valid=false;return {code:0,stdout:'/remote/a.png',stderr:''};},()=> 'mini');
- const chat={term:'mini/t1',terminal:()=>({status:'working'})};
+ const chat={term:'mini/t1',terminal:()=>({status:'working',foreground:{pid:42}})};
  await assert.rejects(fn.call(chat,'old',['/local/a.png'],{notify(){}},{valid:()=>valid}),/conversation changed/);
  assert.deepEqual(calls,[['put','mini/t1','/local/a.png']]);
+});
+test('a terminal without a foreground PID sends only while its verified Codex process matches',async()=>{
+ const calls=[];
+ let observed='42:start';
+ const send=delivery(async args=>{calls.push(args);return {code:0};},()=>null,'',async()=>({key:observed}));
+ const terminal={address:'t1',state:'live',pid:12};
+ const chat={term:'t1',terminal:()=>terminal};
+ const cx={notify(){}};
+ await assert.rejects(send.call(chat,'message',[],cx),/Could not verify the Codex process/);
+ chat.codexProcessKey='42:start';
+ observed='42:new start';
+ await assert.rejects(send.call(chat,'message',[],cx),/process changed/);
+ terminal.foreground={pid:42};
+ await assert.rejects(send.call(chat,'message',[],cx),/process changed/);
+ assert.deepEqual(calls,[]);
+ observed='42:start';
+ assert.equal(await send.call(chat,'message',[],cx),true);
+ assert.deepEqual(calls,[['send','t1','message']]);
 });
 test('Enter while idle dispatches immediately and shows only an optimistic message, not a queue',async()=>{
  const {chat,context,cx,tasks,calls}=make();context.status='idle';let draft='send directly';
@@ -86,10 +104,22 @@ test('Enter while idle dispatches immediately and shows only an optimistic messa
  assert.equal(chat.outbox.visibleItems.length,0);assert.equal(draft,'');
  await tasks.shift()();assert.equal(calls[0][0],'send directly');assert.equal(chat.outbox.items.length,0);
 });
+test('a command that could not be sent is put back with the reason, unless something new is being written',async()=>{
+ const {chat,cx,tasks}=make();let draft='/resume';const attachment={path:'/a.png'};
+ Object.assign(chat,{sessionResolved:true,terminal:()=>({status:'idle'}),deliver:async()=>{throw Error('offline');},openPanel(){},
+  slash:()=>null,mentionMenu:()=>null,emojiMenu:()=>null,panelLive:()=>false,typedCommand:()=>null,
+  input:{value:()=>draft,set_value:value=>{draft=value;},replace:value=>{draft+=value;}},attach:[attachment]});
+ send.call(chat,cx);assert.equal(draft,'');
+ await tasks.shift()();
+ assert.equal(draft,'/resume');assert.deepEqual(chat.attach,[attachment]);assert.equal(chat.error,'offline');
+ send.call(chat,cx);draft='new text';
+ await tasks.shift()();
+ assert.equal(draft,'new text');assert.equal(chat.error,'offline');
+});
 test('an idle terminal menu pauses delivery instead of pressing Enter into its default choice',async()=>{
  const calls=[];const screen='Approaching rate limits\nSwitch to a cheaper model?\n\n› 1. Switch model\n  2. Keep model\n\nenter select · esc back';
  const fn=delivery(async args=>{calls.push(args);return {code:0};},()=>null,screen);
- const chat={term:'t1',terminal:()=>({status:'idle'})};
+ const chat={term:'t1',terminal:()=>({status:'idle',foreground:{pid:42}})};
  await assert.rejects(fn.call(chat,'queued task',[],{notify(){}},{valid:()=>true,idleOnly:true}),error=>error.queuePaused===true);
  assert.deepEqual(calls,[]);assert.equal(chat.idleAsk,'menu');assert.equal(chat.screen,screen);
 });

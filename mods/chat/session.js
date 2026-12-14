@@ -62,11 +62,43 @@ for path in root.rglob("rollout-*.jsonl"):
     except Exception: pass
 # Only a visible status panel can provide an exact identity. UUIDs in ordinary
 # conversation text, command examples or scrollback are not identity evidence.
-ids = re.findall(r"(?mi)^\\s*[│┃]?\\s*Session(?: ID)?\\s*:\\s*([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\s*[│┃]?\\s*$", screen)
-status = bool(re.search(r"(?i)context window\\s*:", screen) and re.search(r"(?i)(model|directory)\\s*:", screen))
+panels = list(re.finditer(
+    r"(?m)^[ \\t]*>_[ \\t]+Session status(?:[ \\t]+v[^\\n]+)?[ \\t]*$\\n"
+    r"(?:[ \\t]*\\n)*[ \\t]*Overview[ \\t]+Configuration[ \\t]+Session[ \\t]*$",
+    screen,
+))
+if panels:
+    rows = []
+    remaining = iter(screen[panels[-1].end():].splitlines())
+    for line in remaining:
+        if not line.strip() or re.match(
+            r"^[ \\t]*(?:Account|ChatGPT workspace|Thread name|Collaboration mode|Session|Forked from)[ \\t]*:",
+            line,
+        ):
+            rows.append(line)
+            continue
+        # The modal footer ends the visible screen. A copy of the panel in
+        # conversation text has normal input or further output below it.
+        footer = re.fullmatch(
+            r"[ \\t]*(?:.*\\bcopy all\\b.*\\bclose|←→.*\\ball\\b.*\\besc)[ \\t]*",
+            line,
+        )
+        if footer and not any(rest.strip() for rest in remaining):
+            break
+        emit(file=None,evidence="ambiguous")
+    else:
+        emit(file=None,evidence="ambiguous")
+    status_screen = "\\n".join(rows)
+    status = True
+else:
+    status_screen = screen
+    status = bool(re.search(r"(?i)context window\\s*:", screen) and re.search(r"(?i)(model|directory)\\s*:", screen))
+ids = re.findall(r"(?mi)^\\s*[│┃]?\\s*Session(?: ID)?\\s*:\\s*([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\s*[│┃]?\\s*$", status_screen)
 if status and len(set(ids)) == 1:
     matches = [p for p, ident in all_sessions if ident == ids[0]]
     emit(file=matches[0] if len(matches)==1 else None,evidence="status")
+if panels:
+    emit(file=None,evidence="ambiguous")
 # Bound the work. Never discard older candidates and select a newer one instead.
 if len(found) > 40:
     emit(file=None,evidence="too-many-candidates")

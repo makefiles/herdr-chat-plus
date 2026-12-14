@@ -15,6 +15,34 @@ export function agentKind(term) {
   return what.includes("claude") ? "claude" : what.includes("codex") ? "codex" : /\b(agy|antigravity)\b/.test(what) ? "agy" : null;
 }
 
+export async function codexProcess(term) {
+  if (term?.state !== "live") return null;
+  const on = machineOf(term.address);
+  const pid = term.foreground?.pid;
+  if (Number.isSafeInteger(pid) && pid > 0) {
+    const started = await exec("ps", ["-p", String(pid), "-o", "lstart="], { on });
+    return started.code === 0 && started.stdout.trim() ? { pid, key: `${pid}:${started.stdout.trim()}` } : null;
+  }
+  if (!Number.isSafeInteger(term.pid) || term.pid <= 0) return null;
+  // The terminal PID may be a shell and the foreground group leader may be
+  // a wrapper. Require one Codex in that same foreground group. macOS prints
+  // the command with its path, and its ps has no session ID.
+  const result = await sh(`
+set -f
+set -- $(ps -p "$1" -o tpgid=)
+case "$1" in ''|0|*[!0-9]*) exit 1 ;; esac
+pid=$(ps -e -o pid= -o pgid= -o tpgid= -o comm= |
+  awk -v group="$1" '
+    $2 == group && $3 == group && /[ \\/]codex([.]exe)?$/ { pid = $1; count++ }
+    END { if (count == 1) print pid; else exit 1 }
+  ') || exit 1
+printf '%s:' "$pid"
+ps -p "$pid" -o lstart=
+`, [String(term.pid)], on);
+  const match = /^(\d+):\s*(\S.+)$/.exec(result.stdout.trim());
+  return result.code === 0 && match ? { pid: Number(match[1]), key: `${match[1]}:${match[2]}` } : null;
+}
+
 // Claude Code writes ~/.claude/sessions/<pid>.json with the live session id.
 const CLAUDE = `
 for p in "$1" $(pgrep -P "$1"); do
