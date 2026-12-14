@@ -225,3 +225,10 @@ test('custom-title, self-contained Codex web_search_call and null content record
  assert.equal(tx.entries[0].items[0].result,'Searched: gpui layout');
  assert.equal(tx.entries[0].items[0].error,false);
 });
+
+test('a command without output adds nothing under it',()=>{
+ const t=new Transcript('claude');
+ t.user('<command-name>/exit</command-name>');
+ t.user('<local-command-stdout>(no content)</local-command-stdout>');
+ assert.deepEqual(t.entries.map(e=>e.kind),['user']);
+});

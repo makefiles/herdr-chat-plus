@@ -180,3 +180,13 @@ test("a terminal back at its shell has no agent, even with the last status left 
   assert.equal(agentKind({ pid: 10, report: { app: "codex" } }), "codex", "no foreground process known");
   assert.equal(agentKind({ pid: 10, argv: ["claude"], foreground: { pid: 10, name: "claude", argv: ["claude"] } }), "claude");
 });
+
+test("Claude's list of conversations is not an agent to talk to", () => {
+  const agentKind = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nagentKind", {});
+  const term = (title, report) => ({ title, report, foreground: { pid: 20, name: "claude", argv: ["claude"] } });
+  assert.equal(agentKind(term("claude agents")), null);
+  assert.equal(agentKind(term("3 awaiting input · claude agents")), null);
+  assert.equal(agentKind(term("Claude Code")), "claude");
+  assert.equal(agentKind(term("compare claude agents")), "claude");
+  assert.equal(agentKind(term("claude agents", { app: "claude-code", state: "idle" })), "claude", "a conversation with that name");
+});

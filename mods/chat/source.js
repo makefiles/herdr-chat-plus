@@ -17,8 +17,12 @@ function atPrompt(term) {
     && argv.slice(1).every((arg) => /^(?:--.*|-[^c]*)$/.test(arg));
 }
 
+// Whether the terminal shows Claude's list of conversations, as after /exit in
+// one that runs in the background. A message typed there starts a new one.
+export const atClaudeList = (term) => !term?.report && /^(?:.* · )?claude agents$/.test(term?.title ?? "");
+
 export function agentKind(term) {
-  if (atPrompt(term)) return null;
+  if (atPrompt(term) || atClaudeList(term)) return null;
   const argv0 = term?.argv?.[0]?.split("/").pop() ?? "";
   const what = `${term?.report?.app ?? ""} ${term?.foreground?.name ?? ""} ${term?.program?.key ?? ""} ${argv0}`.toLowerCase();
   return what.includes("claude") ? "claude" : what.includes("codex") ? "codex" : /\b(agy|antigravity)\b/.test(what) ? "agy" : null;

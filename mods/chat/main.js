@@ -20,7 +20,7 @@ import { openChat as openConversation, showTerminal, presentationPane, presentat
 import { resolveSession } from "./session.js";
 import { codexTitleIdentity, titleMatchesFile } from "./title.js";
 import { bindingKey, chooseBinding } from "./binding.js";
-import { Tail, locate, agentKind, machineOf, codexProcess } from "./source.js";
+import { Tail, locate, agentKind, atClaudeList, machineOf, codexProcess } from "./source.js";
 import { catalog, launchArgv, modelName, switchModel, CLAUDE_EFFORTS } from "./models.js";
 import { emojify, emojiMatches } from "./emoji.js";
 import { PROJECT_PATHS, FOLDER_PATHS, splitMention, pathList, matchPaths, matchFolder } from "./mentions.js";
@@ -974,6 +974,14 @@ export default class Chat extends View {
     return { rows, pickable, sel: this.menuSel, nav: !m[1] };
   }
 
+  // An agent that quit leaves its terminal to the shell. Its conversation stays
+  // on screen until another agent starts there.
+  noteQuit(term) {
+    const running = agentKind(term);
+    if (running) this.agentSeen = this.term;
+    this.quit = !running && this.agentSeen === this.term && (this.quit || term?.state === "live");
+  }
+
   // Enter on a command typed in full sends it, as in the terminal.
   typedInFull(menu) {
     const row = menu.pickable[menu.sel];
@@ -1859,11 +1867,7 @@ export default class Chat extends View {
     }
     this.attention ??= new ChatAttention();
     const identitySource = `${this.term}:${term?.foreground?.pid ?? term?.pid}`;
-    // An agent that quit leaves its terminal to the shell. Its conversation
-    // stays on screen until another agent starts there.
-    const running = agentKind(term);
-    if (running) this.agentSeen = this.term;
-    this.quit = !running && this.agentSeen === this.term && (this.quit || term?.state === "live");
+    this.noteQuit(term);
     if (this.sourceAddress !== identitySource) {
       const prevAddress = this.sourceAddress;
       this.sourceAddress = identitySource;
@@ -2789,7 +2793,7 @@ export default class Chat extends View {
   send(cx) {
     const kind = agentKind(this.terminal());
     if (!this.dialog && !kind) {
-      this.error = "The agent is no longer running; your draft was kept.";
+      this.error = atClaudeList(this.terminal()) ? "Open the conversation in the TUI first; your draft was kept." : "The agent is no longer running; your draft was kept.";
       return cx.notify();
     }
     if (kind === "codex") {
@@ -4244,6 +4248,7 @@ export default class Chat extends View {
       return v_flex().id("root").size_full().bg(t.background).items_center().justify_center().text_color(t.dim)
         .child(`No agent here. Press ${shortcut("⇧N")} for a new chat.`);
     }
+    this.noteQuit(term);
     const titleIdentity = codexTitleIdentity(term);
     const changedTitle = titleIdentity && this.file && !titleMatchesFile(titleIdentity, this.file);
     if (!this.dialog && agentKind(term) === "codex" && (!this.sessionResolved || changedTitle)) {
@@ -4268,7 +4273,8 @@ export default class Chat extends View {
       .on_action("chat_side_toggle", (_e, cx) => { this.side.open = !this.side.open; (this.side.open ? this.sideInput : this.input).focus(); cx.notify(); })
       .on_drop((e, cx) => this.addFiles(e.paths, cx))
       .when(this.ended(term) || this.quit, (el) => el.child(v_flex().id("ended").flex_none().items_center().gap(8).py(10).border_b(1).border_color(t.border).bg(t.chrome)
-        .child(div().text_color(t.muted).child(this.quit ? "The agent has quit. Its terminal is still open." : "This agent's terminal has ended."))
+        .child(div().text_color(t.muted).child(atClaudeList(term) ? "This conversation is in the background. To go on with it, open it from the list in the TUI."
+          : this.quit ? "The agent has quit. Its terminal is still open." : "This agent's terminal has ended."))
         .child(div().id("close-chat").px(12).py(5).rounded(6).cursor_pointer().bg(t.solid).text_color(t.solid_foreground)
           .hover((s) => s.opacity(0.88)).on_click(() => this.closeChat()).child("Close chat"))))
       .when(!this.dialog, (el) => el.child(this.header(term, t))

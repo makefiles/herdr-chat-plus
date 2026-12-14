@@ -368,7 +368,7 @@ export class Transcript {
     if (out) {
       const o = stripAnsi(out[1]).trim();
       if (/^Compacted\b/.test(o) && this.entries.some((e) => e.compact)) return;
-      if (o) {
+      if (o && o !== "(no content)") {
         const command = this.last();
         const settings = command?.command && /^\/(?:effort|model|fast|permissions|config|settings|vim|theme|output-style|color)(?:\s|$)/.test(command.text);
         const failure = /<local-command-stderr>/.test(text) || /\b(error|failed|invalid|unknown|unsupported|unable|cannot|couldn't|warning)\b/i.test(o);
