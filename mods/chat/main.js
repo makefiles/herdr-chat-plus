@@ -4143,6 +4143,12 @@ export default class Chat extends View {
           .child(div().flex_1().min_w(0).text_size(12).text_color(t.blocked)
             .tooltip(this.t.issue.message).child("Usage limit reached · queued messages are paused"))
           .child(this.button("usage-terminal", "Show TUI", (_e, cx) => this.showTerminal(cx), t)))))
+      .when(this.quit && !this.ended(term), el => el.child(h_flex().w_full().justify_center().child(
+        h_flex().id("quit").w_full().max_w(900).px(10).py(8).gap(8).items_center().rounded(8).border_1().border_color(t.accent)
+          .child(div().flex_1().min_w(0).text_size(13).text_color(t.foreground).child(atClaudeList(term)
+            ? "This conversation is in the background. To go on with it, open it from the list in the TUI."
+            : "The agent has quit. Its terminal is still open."))
+          .child(this.button("quit-terminal", "Show TUI", (_e, cx) => this.showTerminal(cx), t)))))
       .when(showWorkingRow, (el) => el.child(h_flex().w_full().justify_center().child(h_flex().w_full().max_w(900).px(6).gap(8).items_center().text_size(12).text_color(waitingReply ? t.blocked : t.muted)
         .child(div().flex_none().text_color(t.working).frames(SPINNER, 90))
         .child(div().flex_1().min_w(0).truncate().child(workingText))
@@ -4272,9 +4278,8 @@ export default class Chat extends View {
       .on_action("chat_search", (_e, cx) => (this.searching ? this.closeSearch(cx) : this.openSearch(cx)))
       .on_action("chat_side_toggle", (_e, cx) => { this.side.open = !this.side.open; (this.side.open ? this.sideInput : this.input).focus(); cx.notify(); })
       .on_drop((e, cx) => this.addFiles(e.paths, cx))
-      .when(this.ended(term) || this.quit, (el) => el.child(v_flex().id("ended").flex_none().items_center().gap(8).py(10).border_b(1).border_color(t.border).bg(t.chrome)
-        .child(div().text_color(t.muted).child(atClaudeList(term) ? "This conversation is in the background. To go on with it, open it from the list in the TUI."
-          : this.quit ? "The agent has quit. Its terminal is still open." : "This agent's terminal has ended."))
+      .when(this.ended(term), (el) => el.child(v_flex().id("ended").flex_none().items_center().gap(8).py(10).border_b(1).border_color(t.border).bg(t.chrome)
+        .child(div().text_color(t.muted).child("This agent's terminal has ended."))
         .child(div().id("close-chat").px(12).py(5).rounded(6).cursor_pointer().bg(t.solid).text_color(t.solid_foreground)
           .hover((s) => s.opacity(0.88)).on_click(() => this.closeChat()).child("Close chat"))))
       .when(!this.dialog, (el) => el.child(this.header(term, t))
