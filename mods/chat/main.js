@@ -1862,6 +1862,7 @@ export default class Chat extends View {
     this.pumpOutbox(cx);
     const visible = this.chatVisible();
     if (!visible) {
+      this.checked = null;
       this.attention?.update(term, { visible: false }, () => {});
       return;
     }
@@ -2221,13 +2222,26 @@ export default class Chat extends View {
       }
       tailState.ready = true;
       while (gen === this.gen) {
-        if (!this.chatVisible()) { await sleep(cx, 1000); continue; }
+        if (!this.chatVisible()) {
+          await Promise.race([sleep(cx, 1000), new Promise((resolve) => { this.onShown = resolve; })]);
+          continue;
+        }
         await this.readTailOnce(cx, tailState);
         if (gen !== this.gen) return;
         if (on) await sleep(cx, 1500);
         else await waitForChange();
       }
     });
+  }
+
+  // Herdr draws the chat again when it comes on screen and when its terminal
+  // changes. Catch up right then, not at the next timer.
+  catchUp(term, cx) {
+    this.onShown?.();
+    const now = [term?.address, term?.foreground?.pid, term?.state, term?.status, Boolean(this.streamLoop)].join();
+    if (now === this.checked) return;
+    this.checked = now;
+    cx.spawn(async (cx) => this.check(cx));
   }
 
   // A space this chat started is named after the conversation.
@@ -4243,13 +4257,14 @@ export default class Chat extends View {
     });
   }
 
-  render() {
+  render(cx) {
     if (!this.dialog && !this.myPane()) return v_flex().id("root").size_full().p(20)
       .child("Chat owner context is missing or ambiguous. Open a new chat from its agent terminal; no terminal has been selected.");
     if (!this.dialog && !this.chatVisible()) return div().id("root").size_full();
     const t = theme();
     const term = this.term ? this.terminal() : null;
     this.syncAsking?.();
+    if (!this.dialog) this.catchUp(term, cx);
     if (!this.dialog && !this.term) {
       return v_flex().id("root").size_full().bg(t.background).items_center().justify_center().text_color(t.dim)
         .child(`No agent here. Press ${shortcut("⇧N")} for a new chat.`);

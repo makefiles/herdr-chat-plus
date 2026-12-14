@@ -1398,6 +1398,7 @@ test("GPUI capability sandbox: Chat.init() + check(cx) never probes /tmp and res
         IdentifyFeedback,
         identifyKey,
         builtinCommands: () => [],
+        menuAtBottom: () => null,
         createHash,
         loadCommands: async () => [],
         catalog: async () => ({ models: [] }),
@@ -1421,7 +1422,9 @@ test("GPUI capability sandbox: Chat.init() + check(cx) never probes /tmp and res
       }
 
       assert.equal(chat.sessionResolved, true);
-      const rendered = chat.render();
+      chat.checked = null;
+      const rendered = chat.render(cx);
+      assert.ok(chat.checked, "drawing the chat checks its terminal");
       const texts = collectTexts(rendered.__node);
       assert.equal(texts.includes("Loading conversation…"), false);
 

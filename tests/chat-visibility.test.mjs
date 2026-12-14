@@ -12,7 +12,7 @@ function setup({active='work',zoomed='chat',dialog=false}={}) {
   const mine={pane:'chat',mod:'chat',tab:'work',zoomed:zoomed==='chat'};
   const all=[mine,{pane:'tui',terminal:'t1',tab:'work',zoomed:zoomed==='tui'}];
   const element={id(){return this;},size_full(){return this;}};
-  const Chat=runInNewContext(source+'\nChat',{
+  const context={
     View:class {},ownerPane,qualifyAddress,chatProps,appWindow:()=>({platform:'macos'}),
     spaces:()=>[{active:true,tabs:[{id:active,active:true}]}],panes:()=>all,
     shared:()=>({'chat':'t1'}),setShared:()=>{throw Error('unexpected shared write');},
@@ -20,10 +20,11 @@ function setup({active='work',zoomed='chat',dialog=false}={}) {
     terminals:()=>[{address:'t1',status:'working'}],
     hc:()=>{calls.push('screen read');throw Error('hidden chat read screen');},
     away:()=>false,agentKind:()=>{calls.push('agent detection');},
-  });
+  };
+  const Chat=runInNewContext(source+'\nChat',context);
   const view=Object.create(Chat.prototype);
   Object.assign(view,{dialog,terminalId:'t1',myPane:()=>mine,stream:'old',running:{},catalogs:{}});
-  return {view,calls,element};
+  return {view,calls,element,context};
 }
 test('a zoomed TUI hides its chat',()=>assert.equal(setup({zoomed:'tui'}).view.chatVisible(),false));
 test('the zoomed chat and a visible split remain active',()=>{
@@ -45,4 +46,22 @@ test('terminal-follow loop exits without screen reads or redraws in TUI mode',as
   const cx={spawn(fn){task=fn(this);},notify(){redraws++;}};
   s.view.follow('codex',cx);await task;
   assert.deepEqual(s.calls,[]);assert.equal(redraws,0);assert.equal(s.view.streamLoop,null);
+});
+test('a change in the terminal is checked at once, and only once',()=>{
+  const s=setup();let checks=0;s.view.check=()=>checks++;
+  const cx={spawn(fn){fn(this);}},term={address:'t1',state:'live',status:'idle',foreground:{pid:7}};
+  s.view.catchUp(term,cx);s.view.catchUp(term,cx);assert.equal(checks,1);
+  s.view.catchUp({...term,status:'blocked'},cx);assert.equal(checks,2);
+});
+test('coming back on screen reads the log without waiting for the timer',async()=>{
+  const s=setup();let visible=false,reads=0;
+  Object.assign(s.view,{chatVisible:()=>visible,loadUsageLimits(){},cacheShown(){},syncAsking(){},check(){},gen:0});
+  const turns=()=>new Promise(resolve=>setImmediate(resolve));
+  const cx={spawn(fn){fn(this);},notify(){},timer:{after:()=>({cancel(){}})}};
+  Object.assign(s.context,{Transcript:class {entries=[];feed(){}},Tail:class {async read(){reads++;return [];}},
+    folderPoll:()=>()=>new Promise(()=>{}),watchFolder:()=>{},machineOf:()=>null});
+  s.view.start('/p/log.jsonl',null,'agy',cx);await turns();
+  assert.equal(reads,1);
+  visible=true;s.view.catchUp({status:'idle'},cx);await turns();
+  assert.equal(reads,2);
 });
