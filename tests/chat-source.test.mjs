@@ -138,3 +138,33 @@ test("Tail paginates large reads across chunks and preserves skipFirst across un
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Claude lookup follows a conversation moved to the background, and stays once someone goes on in the old one", () => {
+  const home = mkdtempSync(join(tmpdir(), "chat-claude-"));
+  try {
+    const script = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nCLAUDE", {});
+    execFileSync("mkdir", ["-p", join(home, ".claude/sessions"), join(home, ".claude/projects/a"), join(home, ".claude/projects/b")]);
+    const log = (folder, id) => join(home, `.claude/projects/${folder}/${id}.jsonl`);
+    const line = (entry) => JSON.stringify(entry) + "\n";
+    const said = line({ parentUuid: null, type: "user", message: { role: "user", content: 'quoted {"type":"continued-in","continuedInSessionId":"nope"}' } });
+    const moved = (id) => line({ type: "continued-in", sessionId: "x", continuedInSessionId: id });
+    const find = () => execFileSync("sh", ["-c", script, "sh", "999999999"], { encoding: "utf8", env: { ...process.env, HOME: home } }).trim();
+    writeFileSync(join(home, ".claude/sessions/999999999.json"), JSON.stringify({ pid: 999999999, sessionId: "one", parkedJobId: "two" }));
+    writeFileSync(log("a", "one"), said);
+    assert.equal(find(), log("a", "one"));
+    appendFileSync(log("a", "one"), moved("../b/two"));
+    writeFileSync(log("b", "two"), said);
+    assert.equal(find(), log("a", "one"), "an id is never a path");
+    rmSync(log("b", "two"));
+    appendFileSync(log("a", "one"), moved("two"));
+    assert.equal(find(), log("a", "one"), "the new log isn't there yet");
+    writeFileSync(log("b", "two"), said);
+    assert.equal(find(), log("b", "two"));
+    appendFileSync(log("a", "one"), line({ type: "mode", mode: "default" }));
+    assert.equal(find(), log("b", "two"), "bookkeeping after the move");
+    appendFileSync(log("b", "two"), moved("three")); writeFileSync(log("b", "three"), said);
+    assert.equal(find(), log("b", "three"), "moved twice");
+    appendFileSync(log("a", "one"), said);
+    assert.equal(find(), log("a", "one"), "someone went on in the old one");
+  } finally { rmSync(home, { recursive: true }); }
+});

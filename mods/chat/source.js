@@ -51,7 +51,20 @@ for p in "$1" $(pgrep -P "$1"); do
   id=$(sed -n 's/.*"sessionId"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$f")
   [ -n "$id" ] || continue
   log=$(ls "$HOME"/.claude/projects/*/"$id".jsonl 2>/dev/null | head -1)
-  [ -n "$log" ] && echo "$log" && exit 0
+  [ -n "$log" ] || continue
+  # A conversation moved to the background goes on in another log. The old one
+  # ends with that session's id, until someone goes on in the old one.
+  for hop in 1 2 3 4 5; do
+    id=$(tail -c 65536 "$log" | LC_ALL=C awk '
+      /"type":"(user|assistant)"/ { id = "" }
+      /"type":"continued-in"/ { id = $0; sub(/.*"continuedInSessionId":"/, "", id); sub(/[^0-9A-Za-z-].*/, "", id) }
+      END { print id }')
+    [ -n "$id" ] || break
+    next=$(ls "$HOME"/.claude/projects/*/"$id".jsonl 2>/dev/null | head -1)
+    [ -n "$next" ] || break
+    log=$next
+  done
+  echo "$log" && exit 0
 done`;
 
 // An open rollout is a candidate, not proof after an in-process fork.
