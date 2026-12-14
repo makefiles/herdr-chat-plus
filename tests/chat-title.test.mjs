@@ -12,6 +12,11 @@ test('active explicitly configured Codex title exposes its full identity',()=>{
 test('the actual 0.167.1 truncated ID is recognized without inventing missing digits',()=>{
  assert.deepEqual(api.codexTitleIdentity({...terminal,title:`codex | Example | project | ${id.slice(0,29)}...`}),{prefix:id.slice(0,29),complete:false});
 });
+test('a Codex installed with npm runs under node and is recognized the same way',()=>{
+ const run=(...argv)=>api.codexTitleIdentity({...terminal,foreground:{argv:[...argv,'-c',api.CODEX_TITLE_CONFIG]}});
+ assert.deepEqual(run('node','/opt/node/bin/codex'),{prefix:id,complete:true});
+ assert.equal(run('node','/opt/app/server.js'),null);
+});
 test('plain titles, UUIDs in task names and unconfigured processes are not identity',()=>{
  assert.equal(api.codexTitleIdentity({...terminal,foreground:{argv:['codex']}}),null);
  assert.equal(api.codexTitleIdentity({...terminal,title:`${id} | project`}),null);

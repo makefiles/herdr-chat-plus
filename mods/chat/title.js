@@ -5,8 +5,11 @@ export const CODEX_TITLE_CONFIG = 'tui.terminal_title=["app-name","thread-title"
 export function codexTitleIdentity(terminal) {
   if (!terminal || terminal.state !== "live" || terminal.report?.app !== "codex") return null;
   if (!["working", "idle", "done", "blocked", "error"].includes(terminal.report?.state ?? terminal.status)) return null;
+  // Installed with npm, codex runs as "node …/bin/codex".
   const argv = terminal.foreground?.argv;
-  if (!Array.isArray(argv) || !/(?:^|[/\\])codex(?:\.exe)?$/.test(argv[0] ?? "")) return null;
+  if (!Array.isArray(argv)) return null;
+  const script = /(?:^|[/\\])node(?:\.exe)?$/.test(argv[0] ?? "") ? argv[1] : argv[0];
+  if (!/(?:^|[/\\])codex(?:\.exe|\.js)?$/.test(script ?? "")) return null;
   // Only trust titles from a TUI explicitly launched with a supported profile.
   // An arbitrary UUID in a task name or a leftover shell title is not identity.
   let override = null;
