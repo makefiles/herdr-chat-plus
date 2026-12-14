@@ -214,8 +214,7 @@ function kindOf(c) {
   return "harness";
 }
 
-async function claudeCommands(folder, on) {
-  const info = await claudeInfo(folder, on);
+function claudeCommands(info) {
   const list = [];
   const have = new Set();
   for (const c of info?.commands ?? []) {
@@ -254,16 +253,18 @@ const CODEX_HOST = {
   diff: { action: "diff" }, copy: { action: "copy" },
 };
 
+const codexMenu = () => CODEX.map((c) => {
+  const host = CODEX_HOST[c[0]];
+  return { ...entry(c), desc: host?.desc ?? c[1], hint: host?.hint ?? c[2] ?? "", aliases: [...(c[3] ?? []), ...(host?.aliases ?? [])],
+    kind: host ? "app" : "harness", action: host?.action ?? null, picker: CODEX_PICKERS.has(c[0]) };
+});
+
 async function codexCommands(folder, on) {
   const [r, [models]] = await Promise.all([
     sh('for f in "$HOME"/.codex/prompts/*.md; do [ -f "$f" ] && { printf "\\036%s\\n" "$(basename "$f" .md)"; head -n 20 "$f"; }; done; true', [], on),
     codexCalls(folder, [["model/list", {}]], on).catch(() => [null]),
   ]);
-  const list = CODEX.map((c) => {
-    const host = CODEX_HOST[c[0]];
-    return { ...entry(c), desc: host?.desc ?? c[1], hint: host?.hint ?? c[2] ?? "", aliases: [...(c[3] ?? []), ...(host?.aliases ?? [])],
-      kind: host ? "app" : "harness", action: host?.action ?? null, picker: CODEX_PICKERS.has(c[0]) };
-  });
+  const list = codexMenu();
   for (const part of r.stdout.split("\x1e").slice(1)) {
     const nl = part.indexOf("\n"), fm = front(part.slice(nl + 1));
     list.push({ ...entry([`prompts:${part.slice(0, nl)}`, fm.desc, fm.hint]), kind: "skill" });
@@ -328,6 +329,19 @@ const AGY_HOST = {
   copy: { action: "copy" },
 };
 
+const agyMenu = () => AGY.map((c) => {
+  const host = AGY_HOST[c[0]];
+  return {
+    ...entry(c),
+    desc: host?.desc ?? c[1],
+    hint: host?.hint ?? c[2] ?? "",
+    aliases: [...new Set([...(c[3] ?? []), ...(host?.aliases ?? [])])],
+    kind: host ? "app" : "harness",
+    action: host?.action ?? null,
+    picker: AGY_PICKERS.has(c[0]),
+  };
+});
+
 async function agyCommands(folder, on) {
   const script = `
 for root in "$HOME/.gemini/config/skills" "$1/.gemini/skills" "$HOME/.gemini/antigravity-cli/skills" "$HOME/.gemini/antigravity-cli/builtin/skills" "$HOME/.gemini/skills" "$1/.agents/skills" "$1/.agent/skills"; do
@@ -338,21 +352,9 @@ for root in "$HOME/.gemini/config/skills" "$1/.gemini/skills" "$HOME/.gemini/ant
     head -n 25 "$f"
   done
 done; true`;
-  const r = await sh(script, [folder ?? ""], on).catch(() => ({ stdout: "" }));
-  const have = new Set();
-  const list = AGY.map((c) => {
-    have.add(c[0]);
-    const host = AGY_HOST[c[0]];
-    return {
-      ...entry(c),
-      desc: host?.desc ?? c[1],
-      hint: host?.hint ?? c[2] ?? "",
-      aliases: [...new Set([...(c[3] ?? []), ...(host?.aliases ?? [])])],
-      kind: host ? "app" : "harness",
-      action: host?.action ?? null,
-      picker: AGY_PICKERS.has(c[0]),
-    };
-  });
+  const r = await sh(script, [folder ?? ""], on);
+  if (r.code !== 0) return { list: [] };
+  const list = agyMenu(), have = new Set(AGY.map((c) => c[0]));
   for (const part of (r.stdout ?? "").split("\x1e").slice(1)) {
     const nl = part.indexOf("\n");
     const dirName = (nl < 0 ? part : part.slice(0, nl)).trim();
@@ -367,8 +369,16 @@ done; true`;
   return { list: list.sort((x, y) => x.name.localeCompare(y.name)), models: AGY_MODELS };
 }
 
+// The agent's own commands, known without asking it.
+export function builtinCommands(kind) {
+  return kind === "claude" ? claudeCommands(null).list : kind === "codex" ? codexMenu() : kind === "agy" ? agyMenu() : [];
+}
+
 export async function loadCommands(kind, folder, on) {
-  if (kind === "claude") return claudeCommands(folder, on);
+  if (kind === "claude") {
+    const info = await claudeInfo(folder, on);
+    return info ? claudeCommands(info) : { list: [] };
+  }
   if (kind === "codex") return codexCommands(folder, on);
   if (kind === "agy") return agyCommands(folder, on);
   return { list: [], models: [] };

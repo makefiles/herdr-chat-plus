@@ -326,3 +326,68 @@ test("chat-file REMOTE_SAVE_PY enforces optimistic concurrency and writes atomic
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the / menu has the agent's own commands at once, then the list any chat saved, then the fresh one", async () => {
+  const files = {}, writes = [];
+  let answer;
+  const { Chat } = makeChatClass({
+    appHome: () => "/app", createHash: () => ({ update: () => ({ digest: () => "k" }) }),
+    readTextFile: async (path) => { if (!files[path]) throw new Error("no file"); return files[path]; },
+    fs: { writeFile: async (path, text) => { writes.push(path); files[path] = text; } },
+    builtinCommands: () => [{ name: "exit" }], loadCommands: () => new Promise((resolve) => { answer = resolve; }),
+  });
+  const open = () => {
+    const chat = Object.create(Chat.prototype), jobs = [];
+    Object.defineProperty(chat, "term", { value: "t1" });
+    chat.loadCmds({ cwd: "/repo" }, "claude", { notify() {}, spawn: (run) => jobs.push(run({ notify() {} })) });
+    return { chat, jobs, names: () => chat.cmds.map((c) => c.name) };
+  };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const first = open();
+  assert.deepEqual([...first.names()], ["exit"]);
+  await tick(); answer({ list: [{ name: "exit" }, { name: "my-skill" }], models: [] }); await first.jobs[0];
+  assert.deepEqual([...first.names()], ["exit", "my-skill"]);
+  const second = open();
+  await tick();
+  assert.deepEqual([...second.names()], ["exit", "my-skill"], "another chat has it before Claude answers");
+  answer({ list: [] }); await second.jobs[0];
+  assert.deepEqual([...second.names()], ["exit", "my-skill"], "no answer keeps the saved list");
+  assert.equal(writes.length, 1);
+});
+
+test("Enter sends a command typed in full, picks a partly typed one, and a chat whose agent quit has no menu", () => {
+  const { Chat } = makeChatClass({ matchCommands: (list, query) => list.filter((c) => [c.name, ...c.aliases].some((name) => name.startsWith(query))) });
+  const input = makeTokenAwareInput(), picked = [];
+  const chat = Object.assign(Object.create(Chat.prototype), { dialog: false, input, cmds: [{ name: "exit", aliases: ["quit"] }, { name: "export", aliases: [] }], menuSel: 0, _usage: {}, choose: (row) => picked.push(row.c.name) });
+  let kept = 0;
+  const enter = () => chat.menuKey({ keystroke: "enter" }, { notify() {}, stop_propagation() { kept++; } });
+  input.replace("/exit"); enter();
+  input.set_value(""); input.replace("/quit"); enter();
+  assert.deepEqual([picked.length, kept], [0, 0], "the message box submits it");
+  input.set_value(""); input.replace("/exp"); enter();
+  assert.deepEqual([picked, kept], [["export"], 1]);
+  chat.quit = true;
+  assert.equal(chat.slash(), null);
+});
+
+test("after the agent quits, its conversation stays until another agent starts in that terminal", () => {
+  let term = { state: "live", kind: "claude", foreground: { pid: 20 } };
+  const { Chat } = makeChatClass({ agentKind: (t) => t?.kind ?? null, IdentifyFeedback: class { begin() {} }, identifyKey: () => "" });
+  const chat = Object.create(Chat.prototype);
+  Object.defineProperty(chat, "term", { value: "t1" });
+  const none = () => {};
+  Object.assign(chat, { presentation: true, locating: true, ticks: 0, terminal: () => term, myPane: () => null, chatVisible: () => true, pumpOutbox: none,
+    attention: { update: () => null }, loadCmds: none, loadUsageLimits: none, catalogs: {}, t: null });
+  const check = (next) => { term = next; chat.check({ spawn: none, notify: none }); return Boolean(chat.quit); };
+  assert.equal(check({ state: "live", foreground: { pid: 10 } }), false, "an agent that has not started yet has not quit");
+  assert.equal(check({ state: "live", kind: "claude", foreground: { pid: 20 } }), false);
+  const talk = chat.t = { entries: [{}], kind: "claude" };
+  chat.tuiQueued = ["later"];
+  assert.equal(check({ state: "live", foreground: { pid: 10 } }), true);
+  assert.equal(chat.t, talk);
+  assert.equal(chat.tuiQueued.length, 0, "nothing is left to send to the shell");
+  assert.equal(check(undefined), true, "a terminal missing for a moment changes nothing");
+  assert.equal(chat.t, talk);
+  assert.equal(check({ state: "live", kind: "codex", foreground: { pid: 30 } }), false);
+  assert.equal(chat.t, null);
+});

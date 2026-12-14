@@ -7,7 +7,7 @@ import { v_flex, h_flex, TextView, TextareaState, Textarea, Popover, HoverCard, 
 import {
   exec, hc, run, props, terminals, panes, spaces, theme, settings, appHome, home,
   watchFolder, nextCommand, pickFolder, shared, setShared, closeOverlay, machines, openOverlay, notify,
-  layout, keys, window as appWindow,
+  layout, keys, window as appWindow, readTextFile,
 } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
@@ -25,7 +25,7 @@ import { catalog, launchArgv, modelName, switchModel, CLAUDE_EFFORTS } from "./m
 import { emojify, emojiMatches } from "./emoji.js";
 import { PROJECT_PATHS, FOLDER_PATHS, splitMention, pathList, matchPaths, matchFolder } from "./mentions.js";
 import { parsePrompt, choose, toggleChoice, menuAtBottom } from "./prompt.js";
-import { loadCommands, matchCommands } from "./commands.js";
+import { builtinCommands, loadCommands, matchCommands } from "./commands.js";
 import { askSide, sessionOf, control, listSessions, listAgySessions, askCodexSide, codexCalls } from "./sdk.js";
 import { copyText, pasteImage, pickFiles, imageSize } from "./platform.js";
 import { live, liveSnapshot } from "./stream.js";
@@ -457,24 +457,29 @@ export default class Chat extends View {
     else run("tab.close", { id: own.tab, confirmed: true });
   }
 
-  // The agent's commands, once per agent and folder; the last list shows at
-  // once while Claude is asked again (it takes a few seconds).
+  // The agent's commands, once per agent and folder. Asking Claude takes a few
+  // seconds; until then the menu has the last list any chat got there, or just
+  // the agent's built-in commands.
   loadCmds(term, kind, cx) {
     const folder = term?.foreground?.cwd ?? term?.cwd ?? null;
     const key = kind && folder ? `${kind}|${machineOf(this.term) ?? ""}|${folder}` : null;
     if (!key || key === this.cmdKey) return;
     this.cmdKey = key;
-    try { ({ list: this.cmds, models: this.models, account: this.account, version: this.version } = JSON.parse(localStorage.getItem(`cmds2:${key}`) ?? "{}")); } catch { this.cmds = null; }
+    const on = machineOf(this.term), file = `${appHome()}/${CACHE}/commands-${hash(key)}.json`;
+    const use = (got) => {
+      if (this.cmdKey !== key || !got.list?.length) return false;
+      ({ list: this.cmds, models: this.models, account: this.account, version: this.version } = got);
+      return true;
+    };
+    use({ list: builtinCommands(kind) });
     cx.spawn(async (cx) => {
+      try { if (use(JSON.parse(await readTextFile(file)))) cx.notify(); } catch {}
       try {
-        const got = await loadCommands(kind, folder, machineOf(this.term));
-        if (this.cmdKey !== key || !got.list.length) return;
-        this.cmds = got.list;
-        this.models = got.models;
-        this.account = got.account;
-        this.version = got.version;
-        try { localStorage.setItem(`cmds2:${key}`, JSON.stringify(got)); } catch {}
+        const got = await loadCommands(kind, folder, on);
+        if (!got.models?.length) got.models = this.models; // not answered: keep the saved ones
+        if (!use(got)) return;
         cx.notify();
+        await fs.writeFile(file, JSON.stringify(got));
       } catch {}
     });
   }
@@ -932,7 +937,7 @@ export default class Chat extends View {
   // nothing typed after the /: your top skills, then submenus for all skills,
   // the model and all commands. With a word: every command that matches.
   slash() {
-    if (this.dialog || !this.cmds) return null;
+    if (this.dialog || this.quit || !this.cmds) return null;
     // Enter's line break lands in the box (where the cursor is) before the
     // submit that reads it; a command name has none.
     const v = this.input.value().replace(/\n/g, "");
@@ -967,6 +972,12 @@ export default class Chat extends View {
     if (!pickable.length && this.menuSub !== "resume") return null;
     this.menuSel = Math.min(this.menuSel, pickable.length - 1);
     return { rows, pickable, sel: this.menuSel, nav: !m[1] };
+  }
+
+  // Enter on a command typed in full sends it, as in the terminal.
+  typedInFull(menu) {
+    const row = menu.pickable[menu.sel];
+    return row?.type === "cmd" && [row.c.name, ...row.c.aliases].some((name) => this.menuFor === `/${name}`);
   }
 
   emojifyInput() {
@@ -1205,7 +1216,8 @@ export default class Chat extends View {
     if (k === "up" || k === "down" || k === "ctrl-p" || k === "ctrl-n") {
       const d = k === "up" || k === "ctrl-p" ? -1 : 1;
       this.menuSel = (m.sel + d + m.pickable.length) % m.pickable.length;
-    } else if (k === "tab" || k === "enter") this.choose(m.pickable[m.sel], cx);
+    } else if (k === "enter" && this.typedInFull(m)) return;
+    else if (k === "tab" || k === "enter") this.choose(m.pickable[m.sel], cx);
     else if (k === "right" && m.pickable[m.sel]?.type === "sub") this.choose(m.pickable[m.sel], cx);
     else if ((k === "left" || k === "escape") && this.menuSub) { this.menuSub = null; this.menuSel = 0; }
     else if (k === "escape") this.menuClosed = this.input.value().replace(/\n/g, "");
@@ -1671,6 +1683,7 @@ export default class Chat extends View {
       while (this.panel === panel) {
         await sleep(cx, 400);
         if (this.panel !== panel) break;
+        if (!agentKind(this.terminal())) { this.panel = null; cx.notify(); break; }
         const r = await hc(["read", this.term, "--lines", "40"]).catch(() => null);
         const screen = r?.stdout ?? "";
         const tail = screen.split("\n").slice(-30).join("\n");
@@ -1846,6 +1859,11 @@ export default class Chat extends View {
     }
     this.attention ??= new ChatAttention();
     const identitySource = `${this.term}:${term?.foreground?.pid ?? term?.pid}`;
+    // An agent that quit leaves its terminal to the shell. Its conversation
+    // stays on screen until another agent starts there.
+    const running = agentKind(term);
+    if (running) this.agentSeen = this.term;
+    this.quit = !running && this.agentSeen === this.term && (this.quit || term?.state === "live");
     if (this.sourceAddress !== identitySource) {
       const prevAddress = this.sourceAddress;
       this.sourceAddress = identitySource;
@@ -1855,8 +1873,7 @@ export default class Chat extends View {
       this.codexProcessKey = null;
       this.bindingEpoch = (this.bindingEpoch ?? 0) + 1;
       this.gen++;
-      this.file = null;
-      this.t = null;
+      if (!this.quit) { this.file = null; this.t = null; }
       this.sig = null;
       this.activeTail = null;
       this.streamLoop = null;
@@ -2780,7 +2797,7 @@ export default class Chat extends View {
       if (!this.sessionResolved || (identity && this.file && !titleMatchesFile(identity, this.file))) return;
     }
     const menu = this.slash();
-    if (menu) return this.choose(menu.pickable[menu.sel], cx);
+    if (menu && !this.typedInFull(menu)) return this.choose(menu.pickable[menu.sel], cx);
     const mm = this.mentionMenu();
     if (mm?.items.length) return this.pickMention(mm.items[mm.sel], cx);
     const em = this.emojiMenu();
@@ -3853,7 +3870,7 @@ export default class Chat extends View {
       const asking = Boolean(this.screen) && (term?.status === "blocked" || Boolean(parsePrompt(this.screen)));
       const msg = this.error
         ?? (this.waitingForLog ? "Waiting for the session log. You can send a message below."
-          : !term ? "This chat's agent has ended." : asking ? `${name} needs an answer before it starts:`
+          : !term || this.quit ? "This chat's agent has ended." : asking ? `${name} needs an answer before it starts:`
           : term.status === "working" ? `${name} is working…`
           : this.missing ? `${name} is ready. Type your first message below.` : "Loading…");
       scroll.child(v_flex().absolute().inset_0().items_center().justify_center().gap(14).p(24)
@@ -4250,8 +4267,8 @@ export default class Chat extends View {
       .on_action("chat_search", (_e, cx) => (this.searching ? this.closeSearch(cx) : this.openSearch(cx)))
       .on_action("chat_side_toggle", (_e, cx) => { this.side.open = !this.side.open; (this.side.open ? this.sideInput : this.input).focus(); cx.notify(); })
       .on_drop((e, cx) => this.addFiles(e.paths, cx))
-      .when(this.ended(term), (el) => el.child(v_flex().id("ended").flex_none().items_center().gap(8).py(10).border_b(1).border_color(t.border).bg(t.chrome)
-        .child(div().text_color(t.muted).child("This agent's terminal has ended."))
+      .when(this.ended(term) || this.quit, (el) => el.child(v_flex().id("ended").flex_none().items_center().gap(8).py(10).border_b(1).border_color(t.border).bg(t.chrome)
+        .child(div().text_color(t.muted).child(this.quit ? "The agent has quit. Its terminal is still open." : "This agent's terminal has ended."))
         .child(div().id("close-chat").px(12).py(5).rounded(6).cursor_pointer().bg(t.solid).text_color(t.solid_foreground)
           .hover((s) => s.opacity(0.88)).on_click(() => this.closeChat()).child("Close chat"))))
       .when(!this.dialog, (el) => el.child(this.header(term, t))

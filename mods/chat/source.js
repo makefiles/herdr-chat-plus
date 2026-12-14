@@ -9,7 +9,16 @@ const sh = (script, args, on) => exec("sh", ["-c", script, "sh", ...args], { on 
 
 export const machineOf = (address) => (address?.includes("/") ? address.split("/")[0] : null);
 
+// Whether a shell waits for input in the terminal. An agent that quit may leave
+// its last status behind, and a message would run as a shell command.
+function atPrompt(term) {
+  const { name, argv } = term?.foreground ?? {};
+  return /^-?(?:ba|z|fi|da|k)?sh$/.test(name ?? "") && Array.isArray(argv)
+    && argv.slice(1).every((arg) => /^(?:--.*|-[^c]*)$/.test(arg));
+}
+
 export function agentKind(term) {
+  if (atPrompt(term)) return null;
   const argv0 = term?.argv?.[0]?.split("/").pop() ?? "";
   const what = `${term?.report?.app ?? ""} ${term?.foreground?.name ?? ""} ${term?.program?.key ?? ""} ${argv0}`.toLowerCase();
   return what.includes("claude") ? "claude" : what.includes("codex") ? "codex" : /\b(agy|antigravity)\b/.test(what) ? "agy" : null;

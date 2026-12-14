@@ -168,3 +168,15 @@ test("Claude lookup follows a conversation moved to the background, and stays on
     assert.equal(find(), log("a", "one"), "someone went on in the old one");
   } finally { rmSync(home, { recursive: true }); }
 });
+
+test("a terminal back at its shell has no agent, even with the last status left behind", () => {
+  const agentKind = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nagentKind", {});
+  const term = (foreground, argv = ["/bin/bash"]) => ({ pid: 10, argv, foreground, report: { app: "antigravity" } });
+  for (const argv of [["/bin/bash"], ["bash", "-i"], ["bash", "--norc"]]) assert.equal(agentKind(term({ pid: 10, name: "bash", argv })), null);
+  assert.equal(agentKind(term({ pid: 10, name: "zsh", argv: ["-zsh"] })), null);
+  assert.equal(agentKind(term({ pid: 20, name: "agy", argv: ["agy"] })), "agy");
+  assert.equal(agentKind(term({ pid: 10, name: "bash", argv: ["bash", "-c", "agy; echo"] })), "agy", "a script that runs it");
+  assert.equal(agentKind(term({ pid: 10, name: "bash", argv: ["bash", "run.sh"] })), "agy");
+  assert.equal(agentKind({ pid: 10, report: { app: "codex" } }), "codex", "no foreground process known");
+  assert.equal(agentKind({ pid: 10, argv: ["claude"], foreground: { pid: 10, name: "claude", argv: ["claude"] } }), "claude");
+});

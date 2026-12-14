@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1396,6 +1397,8 @@ test("GPUI capability sandbox: Chat.init() + check(cx) never probes /tmp and res
         ChatAttention,
         IdentifyFeedback,
         identifyKey,
+        builtinCommands: () => [],
+        createHash,
         loadCommands: async () => [],
         catalog: async () => ({ models: [] }),
         modelName: () => "gpt-5",
