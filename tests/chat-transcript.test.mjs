@@ -21,6 +21,12 @@ test('Claude displays the same hc envelope',()=>{
   t.feed(JSON.stringify({type:'user',message:{content:'<hc from="t1">继续</hc>'}}));
   assert.equal(t.entries[0].text,'继续');assert.equal(t.entries[0].from,'t1');
 });
+test('Claude paste tags are hidden while the pasted text stays',()=>{
+  const show=text=>{const t=new Transcript('claude');t.user(text);return t.entries[0].text;};
+  assert.equal(show('\n\n<pasted_content id="b8fc">\n1- a\n2- b\n3- c\n4- d\n</pasted_content id="b8fc">\n'),'1- a\n2- b\n3- c\n4- d');
+  assert.equal(show('typed\n<pasted_content id="b8fc">\nA\n</pasted_content id="b8fc">\nmid\n<pasted_content id="b8fc">\nB\n</pasted_content id="b8fc">'),'typed\nA\nmid\nB');
+  assert.equal(show('what is <pasted_content id="b8fc">?'),'what is <pasted_content id="b8fc">?');
+});
 test('a transport wrapper without sender still displays its content',()=>{
   assert.equal(codex('<hc>hello</hc>')[0].text,'hello');
 });

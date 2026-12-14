@@ -345,6 +345,8 @@ export class Transcript {
   note(text) { if (text) this.push({ kind: "note", text }); }
 
   user(text, images = []) {
+    // Claude Code wraps multi-line pastes, which is how Chat sends, in these tags.
+    text = (text ?? "").replace(/<pasted_content id="([^"]*)"[^>]*>\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g, "$2");
     const incoming = hcMessage(text);
     text = incoming.text;
     let prev;
