@@ -43,6 +43,18 @@ test('new Chat Codex launches inject only a per-process override',()=>{
  const argv=launch('codex','model','low');assert.equal(argv[1],'-c');assert.equal(argv[2],api.CODEX_TITLE_CONFIG);
  assert.equal(launch('claude','model','low').includes(api.CODEX_TITLE_CONFIG),false);
 });
+test('new Chat launches turn on the task list tools for that session only',()=>{
+ const models=readFileSync(new URL('../mods/chat/models.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
+ const launch=runInNewContext(models+'\nlaunchArgv',{CODEX_TITLE_CONFIG:api.CODEX_TITLE_CONFIG});
+ const claude=launch('claude','opus','high','fix it'),at=claude.indexOf('--settings');
+ assert.deepEqual(JSON.parse(claude[at+1]),{env:{CLAUDE_CODE_ENABLE_TODO_TOOLS:'1'}});
+ assert.match(claude[claude.indexOf('--append-system-prompt')+1],/TaskCreate and TaskUpdate/);
+ assert.equal(claude.at(-1),'fix it');
+ const codex=launch('codex','model','low');
+ assert.equal(codex[codex.indexOf('tools.update_plan.enabled=true')-1],'-c');
+ assert.equal(codex.some(arg=>arg.startsWith('developer_instructions')),false);
+ assert.equal(launch('agy','model','low').some(arg=>/TaskCreate|update_plan/.test(arg)),false);
+});
 test('header and chat use the identical title identity helper',()=>{
  assert.equal(source,readFileSync(new URL('../mods/chat-pane/title.js',import.meta.url),'utf8'));
 });

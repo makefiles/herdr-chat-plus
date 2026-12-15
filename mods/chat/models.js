@@ -122,6 +122,13 @@ export const modelName = (models, id) =>
   ?? AGY_MODELS.find((m) => m.id === id || id?.startsWith(m.id))?.name
   ?? id ?? "";
 
+// The task card shows the list an agent keeps with its own tool. Chats started
+// here turn that tool on for the session only, and ask Claude to use it.
+// Codex gets no such line: -c developer_instructions would replace the person's own.
+export const CLAUDE_TASKS = ["--settings", JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" } }),
+  "--append-system-prompt", "For work of three or more steps, keep a task list with TaskCreate and TaskUpdate (load them with ToolSearch first when they are deferred): create it before you start, and update each step when it starts and when it ends."];
+export const CODEX_TASKS = ["-c", "tools.update_plan.enabled=true"];
+
 export function launchArgv(kind, model, effort, task) {
   if (kind === "agy") {
     const m = agyModelId(model, effort);
@@ -130,8 +137,8 @@ export function launchArgv(kind, model, effort, task) {
     return argv;
   }
   const argv = kind === "codex"
-    ? ["codex", "-c", CODEX_TITLE_CONFIG, ...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : [])]
-    : ["claude", ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
+    ? ["codex", "-c", CODEX_TITLE_CONFIG, ...CODEX_TASKS, ...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : [])]
+    : ["claude", ...CLAUDE_TASKS, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   if (task) argv.push(task);
   return argv;
 }
