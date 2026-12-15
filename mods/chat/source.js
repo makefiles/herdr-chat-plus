@@ -159,6 +159,27 @@ sys.stdout.write(f"{off} {int(trunc)} {int(skip)} {size}\\n")
 sys.stdout.write(chunk.decode("utf-8", errors="replace"))
 `;
 
+// The person's messages anywhere in a log, each with the byte where its line
+// starts, for the request rail: the lines the task list reads, without pictures
+// or Codex compaction records, in pages that fit what exec returns.
+const REQUESTS = `grep -abE "$1" "$2" | grep -av '^[0-9]*:{"type":"api-request' | grep -av '^[0-9]*:{"timestamp":"[^"]*",\\("ordinal":[0-9]*,\\)\\?"type":"compacted"' | sed -E 's#"(data|image_url)": ?"[^"]*"#"\\1":""#g' | LC_ALL=C awk -v from="$3" 'NR > from { n += length($0) + 1; if (n > 6000000 && NR > from + 1) { cut = 1; exit } print NR ":" $0 } END { if (!cut) print "done" }'`;
+const USER = `"role": ?"user", ?"content": ?("|\\[\\{"type": ?"(text|image|input_text|input_image)")|"type": ?"(USER_INPUT|queued_command)"`;
+// Null unless every page came.
+export async function requestLines(file, on) {
+  const out = [];
+  for (let from = 0, page = 0; page < 16; page++) {
+    const r = await exec("sh", ["-c", REQUESTS, "sh", USER, file, String(from)], { on, timeout: 10000 });
+    const before = from;
+    for (const line of r.stdout.split("\n")) {
+      const m = /^(\d+):(\d+):(\{[\s\S]*)$/.exec(line);
+      if (m) { from = Number(m[1]); out.push({ at: Number(m[2]), line: m[3] }); }
+    }
+    if (/(^|\n)done\n$/.test(r.stdout)) return out;
+    if (from === before) break;
+  }
+  return null;
+}
+
 // Reads complete new lines from `file` since the last call.
 export class Tail {
   constructor(file, on, bytes = TAIL_BYTES) {

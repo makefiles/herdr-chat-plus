@@ -20,7 +20,7 @@ import { openChat as openConversation, showTerminal, presentationPane, presentat
 import { resolveSession } from "./session.js";
 import { codexTitleIdentity, titleMatchesFile } from "./title.js";
 import { bindingKey, chooseBinding } from "./binding.js";
-import { Tail, locate, agentKind, atClaudeList, machineOf, codexProcess } from "./source.js";
+import { Tail, locate, agentKind, atClaudeList, machineOf, codexProcess, requestLines } from "./source.js";
 import { catalog, launchArgv, modelName, switchModel, CLAUDE_EFFORTS } from "./models.js";
 import { emojify, emojiMatches } from "./emoji.js";
 import { PROJECT_PATHS, FOLDER_PATHS, splitMention, pathList, matchPaths, matchFolder } from "./mentions.js";
@@ -45,6 +45,7 @@ import { toolDetails, withChanges, changeOverview } from "./activity.js";
 import { ChatAttention } from "./attention.js";
 import { IdentifyFeedback, identifyKey } from "./identify.js";
 import { Outbox, outboxScope } from "./outbox.js";
+import { railTicks, railCurrent, railLabel, isAsk, olderCount } from "./rail.js";
 import { herdr, chatTab, away, hide, show, switchView } from "./backstage.js";
 
 const ASK_FIRST = "Answer the question above first.";
@@ -1169,6 +1170,7 @@ export default class Chat extends View {
 
   // A page of the conversation, keeping a little of the last one in view.
   page(direction, cx) {
+    this.jump = null;
     this.off += direction * Math.max(40, this.viewH - 60);
     this.clamp();
     cx.notify();
@@ -2162,6 +2164,76 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // Every request of a log too long to read whole, with the byte its line
+  // starts at, read as the chat reads them: the rail shows them all.
+  indexRequests(file, on, kind, cx) {
+    cx.spawn(async (cx) => {
+      const lines = (await requestLines(file, on).catch(() => null)) ?? [];
+      const index = new Transcript(kind), items = [];
+      let since = Date.now();
+      for (const { at, line } of lines) {
+        const before = index.entries.length;
+        index.feed(line);
+        for (const e of index.entries.slice(before)) if (isAsk(e)) items.push({ at, text: e.text });
+        if (Date.now() - since < 100) continue;
+        await sleep(cx, 0);
+        since = Date.now();
+      }
+      if (this.file !== file || !items.length) return;
+      this.requestIndex = { file, items };
+      if (this.chatVisible()) cx.notify();
+    });
+  }
+
+  // The rail's requests: older ones only the index knows, then those read.
+  // `at` is where a request's line starts in the log, when the index has it.
+  railItems(asks) {
+    const index = this.requestIndex && this.requestIndex.file === this.file ? this.requestIndex.items : null;
+    const plain = () => asks.map((e) => ({ text: e.text, key: e.key }));
+    if (!index) return plain();
+    const first = asks[0]?.key, t = this.t;
+    let memo = this.railMemo?.index === index ? this.railMemo : null;
+    // Read again with earlier history (keys kept): the requests it put first
+    // were older ones. The same transcript only gets new requests after.
+    if (memo && memo.t !== t) {
+      const added = memo.older === null || memo.first === undefined ? -1 : asks.findIndex((e) => e.key === memo.first);
+      memo = added < 0 ? null : { index, t, first, older: Math.max(0, memo.older - added) };
+    }
+    // Lined up by their words once per reading.
+    memo ??= { index, t, first, older: olderCount(index.map((r) => r.text), asks.map((e) => e.text)) };
+    this.railMemo = memo;
+    const older = memo.older;
+    if (older === null) return plain();
+    return [...index.slice(0, older).map((r) => ({ text: r.text, at: r.at })),
+      ...asks.map((e, i) => ({ text: e.text, key: e.key, at: index[older + i]?.at }))];
+  }
+
+  // A request not read yet: read the log from its line on, in one go, then go to it.
+  jumpOlder(item, cx) {
+    if (this.historyLoading || this.olderJump || !this.file || !this.t) return;
+    const { file, t } = this, on = machineOf(this.term);
+    this.olderJump = item;
+    this.jump = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await exec("sh", ["-c", 'wc -c < "$1"', "sh", file], { on }).catch(() => null);
+      const size = Number(r?.stdout?.trim());
+      if (this.olderJump !== item) return;
+      if (this.file !== file || this.t !== t || !(size > item.at)) { this.olderJump = null; cx.notify(); return; }
+      // Some room before the line, and for what the agent writes meanwhile.
+      this.start(file, on, t.kind, cx, Math.max(size - item.at + 1024 * 1024, this.historyBytes + 4 * 1024 * 1024));
+    });
+  }
+
+  landOlderJump(cx) {
+    const target = this.olderJump;
+    this.olderJump = null;
+    const asks = (this.displayEntries ?? []).filter(isAsk);
+    const item = this.railItems(asks).find((each) => each.key && each.at === target.at);
+    if (item) this.jumpTo(item.key, cx);
+    else cx.notify();
+  }
+
   readTailOnce(cx, state = this.activeTail) {
     if (!state || state.gen !== this.gen || !state.ready) return Promise.resolve(0);
     const run = async () => {
@@ -2234,6 +2306,8 @@ export default class Chat extends View {
       this.historyBytes = 4 * 1024 * 1024;
       this.truncated = false;
       this.tasksOpen = this.tasksAll = false;
+      this.requestIndex = null;
+      this.olderJump = null;
     }
     this.error = null;
     let tail = new Tail(file, on, moreBytes ?? this.historyBytes);
@@ -2291,7 +2365,9 @@ export default class Chat extends View {
         this.grew = true;
         this.syncAsking?.();
         if (this.chatVisible()) { this.cacheShown(cx); cx.notify(); }
+        if (previous && this.olderJump) this.landOlderJump(cx);
         this.loadUsageLimits(this.terminal(), kind, cx);
+        if (tail.truncated && !previous) this.indexRequests(file, on, kind, cx);
         if (tail.truncated && !previous) {
           const all = await taskLines(file, on).catch(() => []);
           if (gen !== this.gen) return;
@@ -2324,6 +2400,7 @@ export default class Chat extends View {
       } catch (error) {
         if (gen !== this.gen) return;
         this.historyLoading = false;
+        this.olderJump = null;
         this.error = String(error?.message ?? error);
         cx.notify();
         if (!previousTail) return;
@@ -3244,6 +3321,33 @@ export default class Chat extends View {
     this.off = Math.max(0, Math.min(this.off, Math.max(0, this.contentH - this.viewH)));
   }
 
+  // Brings an entry to the top of the screen. One older than the entries drawn
+  // is drawn first. The place is taken from a drawing made after the jump, and
+  // taken again while the heights above it are still being measured.
+  jumpTo(key, cx) {
+    const ents = this.displayEntries ?? [], index = ents.findIndex((e) => e.key === key);
+    if (index < 0) return;
+    this.limit = Math.max(this.limit, ents.length - index);
+    this.frozenStart = null;
+    this.cacheShown(cx);
+    const jump = this.jump = { key, after: this.drawn ?? 0 };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      for (let i = 0, still = 0; i < 60 && still < 3; i++) {
+        await sleep(cx, 16);
+        if (this.jump !== jump) return;
+        const top = this.tops?.get(key);
+        if ((this.drawn ?? 0) <= jump.after || !Number.isFinite(top)) continue;
+        const off = Math.max(0, Math.min(this.contentH - this.viewH - top + 12, this.contentH - this.viewH));
+        if (off === this.off) { still++; continue; }
+        still = 0;
+        this.off = off;
+        cx.notify();
+      }
+      if (this.jump === jump) this.jump = null;
+    });
+  }
+
   // ---- drawing ----
 
   chip(id, label, selected, action, t) {
@@ -3887,7 +3991,7 @@ export default class Chat extends View {
   // Measured heights of this conversation's entries, at this width and text
   // size. Opening a summary closes another one that may be out of view.
   entryHeights() {
-    const look = settings(), key = [this.gen, this.width, look.zoom, look.font_size, look.font_family, this.summaryOpen].join();
+    const look = settings(), key = [this.gen, this.width, look.zoom, look.font_size, look.font_family, this.summaryOpen, Boolean(this.searching)].join();
     if (this.measured?.key !== key) this.measured = { key, id: (this.measured?.id ?? 0) + 1, heights: new Map() };
     return this.measured;
   }
@@ -3926,7 +4030,14 @@ export default class Chat extends View {
     const { id: measure, heights } = this.entryHeights();
     // Where the next entry starts, from the top of the view; NaN after one not
     // measured yet, which keeps the ones below it drawn.
-    let y = this.viewH - this.contentH + this.off + 24;
+    // The content's top on screen. Each entry's top is kept from the content's
+    // top too, for a jump to it.
+    const base = this.viewH - this.contentH + this.off;
+    let y = base + 24;
+    this.tops = new Map();
+    this.drawn = (this.drawn ?? 0) + 1;
+    const searching = Boolean(this.searching && this.search.value().trim());
+    if (!(start > 0 || this.truncated)) this.headH = 0;
     const content = v_flex().id("content").absolute().left(0).right(0).top(this.contentH > 0 ? this.viewH - this.contentH + this.off : 0).px(side).py(24).gap(0)
       .on_size_change((size, cx) => {
         const height = unzoom(size.height);
@@ -3941,11 +4052,11 @@ export default class Chat extends View {
         this.clamp();
         cx.notify();
       })
-      .when(start > 0, (el) => el.child(h_flex().w_full().justify_center().child(
+      .when(start > 0, (el) => el.child(h_flex().id("head-earlier").w_full().justify_center().on_size_change((size) => { this.headH = unzoom(size.height); }).child(
         div().id("earlier").px(10).py(4).rounded(8).cursor_pointer().bg(t.surface).text_size(12).text_color(t.muted)
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.earlier = true; this.limit += PAGE; this.cacheShown(cx); cx.notify(); })
           .child(`Show earlier (${start})`))))
-      .when(start === 0 && Boolean(this.truncated), (el) => el.child(h_flex().w_full().justify_center()
+      .when(start === 0 && Boolean(this.truncated), (el) => el.child(h_flex().id("head-history").w_full().justify_center().on_size_change((size) => { this.headH = unzoom(size.height); })
         .child(div().id("load-earlier-history").px(10).py(4).rounded(8).cursor_pointer().bg(t.surface).text_size(12).text_color(t.muted)
           .hover(style => style.bg(t.hover)).on_click((_e, cx) => this.loadEarlier(cx))
           .child(this.historyLoading ? "Loading earlier history…" : "Load earlier history"))))
@@ -3956,6 +4067,7 @@ export default class Chat extends View {
         const copyReply = copyAtChange.get(entry.key);
         const margin = index ? completed ? 0 : tight ? 8 : 18 : 0, key = entry.key ?? `pending-${entry.index}`, height = heights.get(key);
         const top = y + margin, bottom = y = top + height;
+        if (entry.key) this.tops.set(entry.key, top - base + (this.headH ?? 0));
         const box = v_flex().w_full().flex_none().mt(margin);
         // Entries more than half a screen away are empty boxes of their measured
         // height, so a redraw costs what is on screen, not the whole page. The
@@ -3963,6 +4075,10 @@ export default class Chat extends View {
         if (height != null && (bottom < -this.viewH / 2 || top > this.viewH * 1.5) && index < entries.length - 2 && entry.kind !== "pending"
           && !entry.images?.length && !entry.items?.some(item => item.images?.length)) return box.h(height);
         box.id(`fit-${measure}-${key}`).on_size_change(size => { heights.set(key, unzoom(size.height)); });
+        // A search result leads to its place in the whole conversation.
+        if (searching && entry.kind !== "pending") box.child(h_flex().w_full().justify_end().pb(4).child(div().id(`goto-${key}`).text_size(11.5).text_color(t.accent)
+          .cursor_pointer().hover((s) => s.opacity(0.8)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.press = null; this.closeSearch(cx); this.jumpTo(entry.key, cx); }).child("Show in conversation")));
         return box.child(entry.kind === "pending"
           ? this.queued(entry.message, entry.index, t) : copyReply
             ? v_flex().id(`copy-after-${entry.key}`).w_full().on_hover(this.hover(copyReply.key))
@@ -3982,7 +4098,7 @@ export default class Chat extends View {
         this.viewH = height; this.width = width; this.clamp(); cx.notify();
       })
       .on_mouse_move(event => { this.chatBounds = event.bounds; })
-      .on_scroll_wheel((e, cx) => { this.off += unzoom(e.delta.y); this.clamp(); cx.notify(); })
+      .on_scroll_wheel((e, cx) => { this.jump = null; this.off += unzoom(e.delta.y); this.clamp(); cx.notify(); })
       .child(content);
 
     // A thin scroll thumb, and a way back to the newest message.
@@ -3992,10 +4108,36 @@ export default class Chat extends View {
       const top = (1 - this.off / max) * (this.viewH - thumb);
       scroll.child(div().absolute().right(3).top(top).w(4).h(thumb).rounded(2).bg(t.border));
     }
+    // The person's requests as short lines at the right; each leads to its request.
+    const asks = searching ? [] : this.railItems((this.displayEntries ?? []).filter(isAsk));
+    const rail = side >= 44 ? railTicks(asks.length, this.viewH - 192) : { ticks: [] };
+    if (rail.ticks.length) {
+      const current = railCurrent(asks.map((e) => e.key ? base + (this.tops.get(e.key) ?? NaN) : NaN), this.viewH, rail.ticks.length);
+      const railTop = Math.round((this.viewH - rail.height) / 2) - 4;
+      const waiting = this.olderJump ? rail.ticks.find((tick) => asks[tick.index].at === this.olderJump.at) : null;
+      if (waiting) {
+        scroll.child(div().id("rail-loading").absolute().right(40).top(railTop + Math.round(waiting.at * rail.height) - 7).px(8).py(2).rounded(10)
+          .bg(t.popover).border_1().border_color(t.border).text_size(12).text_color(t.muted).child("Loading…"));
+      }
+      scroll.child(div().id("rail").absolute().right(12).top(railTop).w(20).h(rail.height + 8)
+        .children(rail.ticks.map((tick, i) => {
+          const ask = asks[tick.index], hovered = i === this.railHover;
+          const lit = i === current || (this.olderJump != null && ask.at === this.olderJump.at);
+          return div().id(`rail-${i}`).absolute().right(0).top(Math.round(tick.at * rail.height)).w(20).h(8).flex().items_center().justify_end().cursor_pointer()
+            .tooltip(railLabel(ask.text, tick.index + 1))
+            .on_hover((on, cx) => {
+              if (on && this.railHover !== i) { this.railHover = i; cx.notify(); }
+              else if (!on && this.railHover === i) { this.railHover = null; cx.notify(); }
+            })
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); this.press = null; ask.key ? this.jumpTo(ask.key, cx) : this.jumpOlder(ask, cx); })
+            .child(div().h(2).rounded(1).w(lit || hovered ? 14 : 8).bg(lit ? t.foreground : hovered ? t.muted : t.dim));
+        })));
+    }
     if (this.off > 40) {
       scroll.child(div().id("latest").absolute().bottom(12).right(16).px(10).py(5).rounded(12).cursor_pointer()
         .bg(t.popover).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.off = 0; cx.notify(); }).child("↓ Latest"));
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.jump = null; this.off = 0; cx.notify(); }).child("↓ Latest"));
     }
     if (!this.t && !this.pending.length) {
       const term = this.terminal(), name = AGENTS[agentKind(term)] ?? "The agent";

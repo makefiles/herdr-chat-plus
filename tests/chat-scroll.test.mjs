@@ -4,6 +4,7 @@ import {runInNewContext} from 'node:vm';
 import {test} from 'node:test';
 const source=readFileSync(new URL('../mods/chat/main.js',import.meta.url),'utf8')
  .replace(/^import[\s\S]*?;\n/gm,'').replace('export default class Chat','class Chat');
+const rail=await import('data:text/javascript;base64,'+Buffer.from(readFileSync(new URL('../mods/chat/rail.js',import.meta.url),'utf8')).toString('base64'));
 function setup(off=200,zoom=1){
  const elements=new Map();
  function element(){
@@ -18,7 +19,7 @@ function setup(off=200,zoom=1){
    return proxy;
   }});return proxy;
  }
- const Chat=runInNewContext(source+'\nChat',{View:class{},appWindow:()=>({platform:'macos'}),settings:()=>({zoom}),theme:()=>({}),div:element,v_flex:element,h_flex:element,withPending:shown=>shown});
+ const Chat=runInNewContext(source+'\nChat',{View:class{},appWindow:()=>({platform:'macos'}),settings:()=>({zoom}),theme:()=>({}),div:element,v_flex:element,h_flex:element,withPending:shown=>shown,machineOf:()=>null,qualifyAddress:(a)=>a,exec:async()=>({code:0,stdout:`${10<<20}\n`}),...rail});
  const view=Object.assign(Object.create(Chat.prototype),{off,contentH:1400,viewH:600,width:900,open:new Set(),t:{},pending:[],settle(){},shown:()=>({start:0,ents:[]}),streamShown:()=>null});
  let redraws=0;const cx={notify(){redraws++;}};
  return {view,elements,cx,redraws:()=>redraws};
@@ -121,4 +122,54 @@ test('PageUp and PageDown move the conversation a page, keeping a little of the 
  s.view.page(1,cx);assert.equal(s.view.off,740);
  s.view.page(1,cx);assert.equal(s.view.off,800);
  s.view.page(-1,cx);s.view.page(-1,cx);assert.equal(s.view.off,0);
+});
+test('the rail lists requests not read yet, and one of them is read from its line on and then shown',async()=>{
+ const s=setup(0);const timers=[],started=[],jumps=[];
+ const cx={notify(){},spawn(fn){return fn(this);},timer:{after:(_ms,fn)=>{timers.push(fn);return {cancel(){}};}}};
+ const ask=(key,text)=>({kind:'user',key,text});
+ Object.assign(s.view,{file:'/log',t:{kind:'claude'},historyBytes:4<<20,displayEntries:[ask('k3','c'),{kind:'assistant',key:'r',text:'x'},ask('k4','d')]});
+ s.view.requestIndex={file:'/log',items:[{at:10,text:'a'},{at:20,text:'b'},{at:30,text:'c'},{at:40,text:'d'}]};
+ const items=s.view.railItems(s.view.displayEntries.filter(e=>e.kind==='user'));
+ assert.equal(JSON.stringify(items.map(i=>[i.text,i.key??null,i.at])),JSON.stringify([['a',null,10],['b',null,20],['c','k3',30],['d','k4',40]]));
+ // Another log's index is not used.
+ s.view.requestIndex={...s.view.requestIndex,file:'/other'};assert.equal(s.view.railItems([]).length,0);
+ s.view.requestIndex={...s.view.requestIndex,file:'/log'};
+ // The same request twice: a new one at the end leaves the older count as it was,
+ // and earlier history read takes its requests off it.
+ s.view.requestIndex={file:'/log',items:[{at:10,text:'a'},{at:20,text:'b'},{at:30,text:'ok'},{at:40,text:'ok'}]};
+ const texts=(asks)=>JSON.stringify(s.view.railItems(asks).map(i=>[i.text,i.key??null]));
+ assert.equal(texts([ask('k3','ok')]),JSON.stringify([['a',null],['b',null],['ok',null],['ok','k3']]));
+ assert.equal(texts([ask('k3','ok'),ask('k5','ok')]),JSON.stringify([['a',null],['b',null],['ok',null],['ok','k3'],['ok','k5']]));
+ // None read yet: the first one to come is new, even with the words of the last.
+ s.view.railMemo=null;s.view.t={kind:'claude'};assert.equal(texts([]),JSON.stringify([['a',null],['b',null],['ok',null],['ok',null]]));
+ assert.equal(texts([ask('k5','ok')]),JSON.stringify([['a',null],['b',null],['ok',null],['ok',null],['ok','k5']]));
+ s.view.railMemo=null;s.view.t={kind:'claude'};texts([ask('k3','ok')]);texts([ask('k3','ok'),ask('k5','ok')]);
+ s.view.t={kind:'claude'};
+ assert.equal(texts([ask('k1','b'),ask('k2','ok'),ask('k3','ok'),ask('k5','ok')]),JSON.stringify([['a',null],['b','k1'],['ok','k2'],['ok','k3'],['ok','k5']]));
+ s.view.requestIndex={file:'/log',items:[{at:10,text:'a'},{at:20,text:'b'},{at:30,text:'c'},{at:40,text:'d'}]};
+ s.view.myPane=()=>null;s.view.start=(file,_on,kind,_cx,bytes)=>started.push([file,kind,bytes]);
+ // The log is 10 MiB now: read from that request's line, with some before it.
+ s.view.jumpOlder(items[1],cx);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(started,[['/log','claude',(10<<20)-20+(1<<20)]]);
+ // Read: the request is now among those read and the chat goes to it.
+ s.view.displayEntries=[ask('k2','b'),ask('k3','c'),ask('k4','d')];s.view.jumpTo=(key)=>jumps.push(key);
+ s.view.landOlderJump(cx);assert.deepEqual(jumps,['k2']);assert.equal(s.view.olderJump,null);
+});
+test('a jump brings an entry to the top once a drawing has placed it, drawing older entries first',async()=>{
+ const s=setup(0);const timers=[];
+ const cx={notify(){},spawn(fn){fn(this);},timer:{after:(_ms,fn)=>{timers.push(fn);return {cancel(){}};}}};
+ const fire=async()=>{while(timers.length){timers.shift()();await new Promise(resolve=>setImmediate(resolve));}};
+ let cached=0;Object.assign(s.view,{limit:2,drawn:3,tops:new Map(),displayEntries:['a','b','c','d'].map(key=>({key})),cacheShown(){cached++;}});
+ s.view.jumpTo('a',cx);assert.equal(s.view.limit,4);assert.equal(cached,1);
+ // Not placed yet: the jump waits for a drawing that has it.
+ const tick=async()=>{await new Promise(resolve=>setImmediate(resolve));timers.shift()();await new Promise(resolve=>setImmediate(resolve));};
+ s.view.tops=new Map([['a',300]]);await tick();
+ assert.equal(s.view.off,0);
+ s.view.drawn=4;await tick();assert.equal(s.view.off,1400-600-300+12);
+ // A height above it measured late moves it, and the jump follows.
+ s.view.tops=new Map([['a',330]]);await tick();assert.equal(s.view.off,1400-600-330+12);
+ await fire();assert.equal(s.view.jump,null);
+ // Paging while it settles ends the jump where the person put it.
+ s.view.jumpTo('a',cx);s.view.drawn=5;s.view.page(-1,cx);await fire();assert.equal(s.view.off,0);
 });

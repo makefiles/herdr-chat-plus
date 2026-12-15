@@ -17,6 +17,7 @@ const { Outbox, outboxScope } = await loadMod("../mods/chat/outbox.js");
 const { withPending } = await loadMod("../mods/chat/timeline.js");
 const { compactSettings } = await loadMod("../mods/chat/display.js");
 const { withChanges } = await loadMod("../mods/chat/activity.js");
+const rail = await loadMod("../mods/chat/rail.js");
 
 const mainSource = readFileSync(new URL("../mods/chat/main.js", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?;\n/gm, "")
@@ -75,6 +76,7 @@ function makeChatClass(overrides = {}) {
     withPending,
     compactSettings,
     withChanges,
+    ...rail,
     emojify: (v) => v,
     emojiMatches: async () => [],
     machineOf: () => null,

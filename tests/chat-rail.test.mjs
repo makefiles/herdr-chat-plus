@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+const load=async name=>import('data:text/javascript;base64,'+Buffer.from(readFileSync(new URL(`../mods/chat/${name}.js`,import.meta.url),'utf8')).toString('base64'));
+const {railTicks,railCurrent,railLabel,isAsk,olderCount}=await load('rail');
+
+test('the rail has a line for each request from four on, and shares lines when they do not fit',()=>{
+ assert.deepEqual(railTicks(3,500).ticks,[]);
+ const few=railTicks(5,500);
+ assert.equal(few.height,32);assert.deepEqual(few.ticks.map(t=>t.index),[0,1,2,3,4]);assert.deepEqual(few.ticks.map(t=>t.at),[0,.25,.5,.75,1]);
+ const many=railTicks(100,200);
+ assert.equal(many.height,200);assert.equal(many.ticks.length,51);
+ assert.equal(many.ticks[0].index,0);assert.equal(many.ticks.at(-1).index,99);
+ assert.deepEqual(railTicks(10,8).ticks,[]);
+});
+test('the lit line is the first request on screen, or the last one above it',()=>{
+ assert.equal(railCurrent([-500,-100,300,900],600,4),2);
+ assert.equal(railCurrent([-500,-100,NaN,900],600,4),1);
+ assert.equal(railCurrent([700,900],600,2),null);
+ assert.equal(railCurrent([-900,-800,-700,-600,-500,-400,-300,-200,100,700],600,5),4);
+});
+test('the requests read line up with the end of all the log has',()=>{
+ assert.equal(olderCount(['a','b','c','d'],['c','d','e']),2);
+ assert.equal(olderCount(['a','b'],['a','b']),0);
+ // A short repeated request matches its last time, not an earlier one.
+ assert.equal(olderCount(['x','ok','y','ok'],['ok']),3);
+ // A Codex conversation's parent comes before what the index has.
+ assert.equal(olderCount(['c','d'],['p','c','d','e']),0);
+ // Nothing read is in the index yet: all of it is older.
+ assert.equal(olderCount(['a','b'],['e']),2);assert.equal(olderCount(['a'],[]),1);
+ // A request in both that does not line up: no guess.
+ assert.equal(olderCount(['a','b','c'],['b','x']),null);
+ assert.equal(isAsk({kind:'user',text:' hi '}),true);assert.equal(isAsk({kind:'user',command:true,text:'/model'}),false);
+ assert.equal(isAsk({kind:'user',text:'  '}),false);assert.equal(isAsk({kind:'assistant',text:'x'}),false);
+});
+test('a line shows the start of its request on one line',()=>{
+ assert.equal(railLabel('Fix\n  the parser',3),'3. Fix the parser');
+ assert.equal(railLabel('x'.repeat(200),1),`1. ${'x'.repeat(119)}…`);
+ assert.equal(railLabel('x'.repeat(118)+'😀yz',2),`2. ${'x'.repeat(118)}😀…`);
+});
