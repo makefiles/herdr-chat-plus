@@ -17,7 +17,17 @@ function fixture(fn){
  write(0,message(common));const bound=Buffer.byteLength(readFileSync(files[0]));
  write(1,message('First distinctive child message with enough characters')+message('Second distinctive child reply with enough characters','agent_message'),{thread_id:ids[0],end_byte_offset:bound});
  const resolve=(screen,identity=null,previous=null)=>JSON.parse(execFileSync('python3',['-c',script,JSON.stringify([screen,'/repo',files[0],history,identity,previous])],{env:{...process.env,HOME:home},encoding:'utf8'}));
- try{fn({resolve,files,ids,common});}finally{rmSync(home,{recursive:true,force:true});}
+ const locked=(indexes,screen='',previous=null,release=false)=>JSON.parse(execFileSync('python3',['-c',`
+import os, pathlib, json, sys, fcntl
+locks = pathlib.Path.home()/".codex"/"thread-writer-locks"
+locks.mkdir(exist_ok=True)
+handles = []
+for ident in json.loads(sys.argv[2]):
+    handles.append((locks/(ident+".lock")).open("w"))
+    fcntl.flock(handles[-1], fcntl.LOCK_EX)
+sys.argv[1] = json.dumps(json.loads(sys.argv[1])+[os.getpid()])
+`+(release ? script.replace('if writers:', 'handles[0].close()\nif writers:') : script),JSON.stringify([screen,'/repo',null,history,null,previous]),JSON.stringify(indexes.map(i=>ids[i]))],{env:{...process.env,HOME:home},encoding:'utf8'}));
+ try{fn({resolve,files,ids,common,locked});}finally{rmSync(home,{recursive:true,force:true});}
 }
 test('shared inherited fork history remains ambiguous despite open parent hint',()=>fixture(({resolve,common})=>assert.equal(resolve(common).file,null)));
 test('two child conversation anchors select child despite parent hint',()=>fixture(({resolve,files})=>assert.equal(resolve('First distinctive child message with enough characters\nSecond distinctive child reply with enough characters').file,files[1])));
@@ -90,4 +100,18 @@ test('subagent title match reports subagent=true while a brand-new root title re
  assert.equal(subRes.file,null);assert.equal(subRes.matchCount,0);assert.equal(subRes.subagent,true);
  const freshRes=resolve('',{prefix:'88888888-8888-8888-8888-888888888888',complete:true});
  assert.equal(freshRes.file,null);assert.equal(freshRes.matchCount,0);assert.equal(freshRes.subagent,false);
+}));
+
+test('Linux writer locks identify only a unique primary without screen text',{skip:process.platform!=='linux'},()=>fixture(({locked,files,ids})=>{
+ assert.equal(locked([1]).file,files[1]);
+ assert.equal(locked([1],'',files[1],true).previousLocked,false);
+ assert.equal(locked([0,1],'',files[0],true).previousLocked,false);
+ assert.equal(locked([0,1],'',files[0]).previousLocked,true);
+ assert.equal(locked([0,1]).file,null);
+ assert.equal(locked([0,1],`Model: gpt-5\nSession: ${ids[0]}\nContext window: 30%`).file,files[0]);
+ writeFileSync(files[0],JSON.stringify({type:'session_meta',payload:{id:ids[0],source:{subagent:{}}}})+'\n');
+ assert.equal(locked([0,1]).file,files[1]);
+ assert.equal(locked([0]).file,null);
+ writeFileSync(files[0],'');
+ assert.equal(locked([0,1]).file,null);
 }));

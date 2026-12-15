@@ -6,7 +6,7 @@ import { codexTitleIdentity } from "./title.js";
 // Match only structured conversation bodies, never tool output. Shared fork
 // history is deliberately present in every candidate so it cannot break ties.
 export const SESSION_PY = `
-import json, pathlib, sys, re, io, contextlib
+import os, json, pathlib, sys, re, io, contextlib
 screen, cwd, hint, history, *extra = json.loads(sys.argv[1])
 identity = extra[0] if extra else None
 previous = extra[1] if len(extra) > 1 else None
@@ -51,12 +51,36 @@ if identity:
 def norm(s):
     s = re.sub(r"\\x1b\\[[0-?]*[ -/]*[@-~]", "", s)
     return re.sub(r"[\\W_]+", "", s).casefold()
+# A shared daemon can hold many threads. Trust only locks owned directly by
+# the foreground process, never a child, daemon, or the newest file.
+def writer_ids(pid):
+    if not sys.platform.startswith("linux") or type(pid) is not int or pid <= 0:
+        return set()
+    try:
+        with open("/proc/locks") as stream:
+            keys = {row[5] for row in map(str.split, stream)
+                    if len(row) >= 6 and row[1:5] == ["FLOCK", "ADVISORY", "WRITE", str(pid)]}
+        ids = set()
+        if keys:
+            for path in (root.parent/"thread-writer-locks").glob("*.lock"):
+                if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", path.stem): continue
+                st = path.lstat()
+                key = "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
+                if key in keys: ids.add(path.stem)
+        return ids
+    except OSError:
+        return set()
+writers = writer_ids(extra[2] if len(extra) > 2 else None)
+subagents = set()
 found = []
 all_sessions = []
 for path in root.rglob("rollout-*.jsonl"):
     try:
         meta = read_meta(path)
-        if not primary(meta): continue
+        if not primary(meta):
+            if meta.get("parent_thread_id") or (isinstance(meta.get("source"), dict) and "subagent" in meta["source"]):
+                subagents.add(meta.get("id"))
+            continue
         all_sessions.append((str(path), meta.get("id")))
         if meta.get("cwd") == cwd: found.append((str(path), meta.get("id")))
     except Exception: pass
@@ -99,6 +123,14 @@ if status and len(set(ids)) == 1:
     emit(file=matches[0] if len(matches)==1 else None,evidence="status")
 if panels:
     emit(file=None,evidence="ambiguous")
+# A missing log may be a new primary being created during a switch.
+if writers:
+    if writer_ids(extra[2]) != writers:
+        emit(file=None, evidence="writer", previousLocked=False)
+    matches = [(p, ident) for p, ident in all_sessions if ident in writers]
+    if len(matches) == 1 and writers - subagents == {matches[0][1]}:
+        emit(file=matches[0][0], evidence="writer")
+    emit(file=None, evidence="writer", previousLocked=any(p == previous for p, _ in matches))
 # Bound the work. Never discard older candidates and select a newer one instead.
 if len(found) > 40:
     emit(file=None,evidence="too-many-candidates")
@@ -145,7 +177,7 @@ emit(file=file,evidence="text" if file else "ambiguous")
 `;
 
 export async function resolveSession(term, screen, hint, previous = null) {
-  const result = await exec("python3", ["-c", SESSION_PY, JSON.stringify([screen, term.foreground?.cwd ?? "", hint, HISTORY_PY, codexTitleIdentity(term), previous])], { on: machineOf(term.address), timeout: 30000 });
+  const result = await exec("python3", ["-c", SESSION_PY, JSON.stringify([screen, term.foreground?.cwd ?? "", hint, HISTORY_PY, codexTitleIdentity(term), previous, term.foreground?.pid])], { on: machineOf(term.address), timeout: 30000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not identify the conversation");
   return JSON.parse(result.stdout);
 }

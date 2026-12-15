@@ -37,3 +37,12 @@ test('an old subagent binding is discarded even if the process is unchanged',()=
  const next=chooseBinding(bound,{file:'/sessions/primary.jsonl',evidence:'text',invalidPrevious:true},bound.process);
  assert.equal(next.file,'/sessions/primary.jsonl');
 });
+test('ambiguous writer locks revoke automatic matches but retain a locked manual selection',()=>{
+ const result={file:null,evidence:'writer',previousLocked:true};
+ assert.equal(chooseBinding({...bound,evidence:'writer'},result,bound.process),null);
+ assert.equal(chooseBinding(bound,result,bound.process),bound);
+ assert.equal(chooseBinding(bound,{...result,previousLocked:false},bound.process),null);
+});
+test('an automatic writer binding expires when the lock disappears',()=>{
+ assert.equal(chooseBinding({...bound,evidence:'writer'},{file:null,evidence:'ambiguous'},bound.process),null);
+});
