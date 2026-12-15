@@ -47,11 +47,14 @@ test('terminal-follow loop exits without screen reads or redraws in TUI mode',as
   s.view.follow('codex',cx);await task;
   assert.deepEqual(s.calls,[]);assert.equal(redraws,0);assert.equal(s.view.streamLoop,null);
 });
-test('a change in the terminal is checked at once, and only once',()=>{
+test('a change in the terminal is checked right after the draw, and only once',async()=>{
   const s=setup();let checks=0;s.view.check=()=>checks++;
-  const cx={spawn(fn){fn(this);}},term={address:'t1',state:'live',status:'idle',foreground:{pid:7}};
-  s.view.catchUp(term,cx);s.view.catchUp(term,cx);assert.equal(checks,1);
-  s.view.catchUp({...term,status:'blocked'},cx);assert.equal(checks,2);
+  // A redraw asked for during the draw fails, so the check must wait for it to end.
+  const timers=[],fire=async()=>{while(timers.length)timers.shift()();await new Promise(resolve=>setImmediate(resolve));};
+  const cx={spawn(fn){fn(this);},timer:{after:(_ms,fn)=>{timers.push(fn);return {cancel(){}};}}},term={address:'t1',state:'live',status:'idle',foreground:{pid:7}};
+  s.view.catchUp(term,cx);s.view.catchUp(term,cx);assert.equal(checks,0);
+  await fire();assert.equal(checks,1);
+  s.view.catchUp({...term,status:'blocked'},cx);await fire();assert.equal(checks,2);
 });
 test('coming back on screen reads the log without waiting for the timer',async()=>{
   const s=setup();let visible=false,reads=0;

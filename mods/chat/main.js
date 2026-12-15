@@ -2235,13 +2235,14 @@ export default class Chat extends View {
   }
 
   // Herdr draws the chat again when it comes on screen and when its terminal
-  // changes. Catch up right then, not at the next timer.
+  // changes. Catch up right after this draw, not at the next poll: work that
+  // asks for a redraw fails while the chat is still drawing.
   catchUp(term, cx) {
     this.onShown?.();
     const now = [term?.address, term?.foreground?.pid, term?.state, term?.status, Boolean(this.streamLoop)].join();
     if (now === this.checked) return;
     this.checked = now;
-    cx.spawn(async (cx) => this.check(cx));
+    cx.spawn(async (cx) => { await sleep(cx, 0); this.check(cx); });
   }
 
   // A space this chat started is named after the conversation.
