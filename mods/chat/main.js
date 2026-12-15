@@ -377,6 +377,11 @@ export default class Chat extends View {
         { keystroke: "right", action: "chat_menu_right", context: "ChatMenuNav > Input" },
         { keystroke: MAC ? "cmd-;" : "ctrl-;", action: "chat_side_toggle", context: "ChatRoot" },
         { keystroke: MAC ? "cmd-f" : "ctrl-f", action: "chat_search", context: "ChatRoot" },
+        // The message box would take these for its own cursor.
+        { keystroke: "pageup", action: "chat_page_up", context: "ChatRoot" },
+        { keystroke: "pagedown", action: "chat_page_down", context: "ChatRoot" },
+        { keystroke: "pageup", action: "chat_page_up", context: "ChatRoot > Input" },
+        { keystroke: "pagedown", action: "chat_page_down", context: "ChatRoot > Input" },
         { keystroke: "escape", action: "chat_search_close", context: "ChatSearch" },
         { keystroke: "escape", action: "chat_menu_escape", context: "ChatPanel > Input" },
         { keystroke: "tab", action: "chat_menu_tab", context: "ChatMenu > Input" },
@@ -1160,6 +1165,13 @@ export default class Chat extends View {
   // The panel takes the keys while the message box is empty.
   panelLive() {
     return Boolean(this.panel?.seen) && !this.input.value().replace(/\n/g, "").trim();
+  }
+
+  // A page of the conversation, keeping a little of the last one in view.
+  page(direction, cx) {
+    this.off += direction * Math.max(40, this.viewH - 60);
+    this.clamp();
+    cx.notify();
   }
 
   menuKey(e, cx) {
@@ -4394,6 +4406,8 @@ export default class Chat extends View {
       .key_context(this.presentation ? "ChatRoot ChatPresentation" : "ChatRoot")
       .on_action("chat_no_split", (_e, cx) => cx.stop_propagation())
       .on_action("chat_search", (_e, cx) => (this.searching ? this.closeSearch(cx) : this.openSearch(cx)))
+      .on_action("chat_page_up", (_e, cx) => this.page(1, cx))
+      .on_action("chat_page_down", (_e, cx) => this.page(-1, cx))
       .on_action("chat_side_toggle", (_e, cx) => { this.side.open = !this.side.open; (this.side.open ? this.sideInput : this.input).focus(); cx.notify(); })
       .on_drop((e, cx) => this.addFiles(e.paths, cx))
       .when(this.ended(term), (el) => el.child(v_flex().id("ended").flex_none().items_center().gap(8).py(10).border_b(1).border_color(t.border).bg(t.chrome)

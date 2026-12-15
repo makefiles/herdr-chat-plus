@@ -116,3 +116,9 @@ test('opening another summary measures the closed one again',()=>{
  s.measure();
  assert.equal(s.draw().length,3);
 });
+test('PageUp and PageDown move the conversation a page, keeping a little of the last one',()=>{
+ const s=setup(200);const cx={notify(){},stop_propagation(){}};
+ s.view.page(1,cx);assert.equal(s.view.off,740);
+ s.view.page(1,cx);assert.equal(s.view.off,800);
+ s.view.page(-1,cx);s.view.page(-1,cx);assert.equal(s.view.off,0);
+});
