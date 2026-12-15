@@ -44,7 +44,7 @@ Under each of your requests, what the agent has finished, what it is on, and whe
 | Codex | `update_plan` | `[tools.update_plan]` with `enabled = true` in `~/.codex/config.toml` |
 | Antigravity (Agy) | `update_steps` | Nothing, from 1.5.16 |
 
-Claude Code and Codex seldom use the tool on their own. A line in `CLAUDE.md` or `AGENTS.md` that asks for it by name helps. For Codex, ask for every step and status as plain strings: the card reads the call and never runs its script.
+Chats started from Chat turn the tool on for that session, and ask Claude to keep the list. The settings above are for agents started elsewhere; `install.py` says which are off. Claude Code and Codex seldom use the tool on their own, so add a line in `CLAUDE.md` or `AGENTS.md` that asks for it by name. For Codex, ask for every step and status as plain strings: the card reads the call and never runs its script.
 
 ### Diagrams in replies
 
@@ -76,7 +76,7 @@ Select text in a reply and press **Quote**: it goes into your message as a quote
 
 Requirements: Herdr App, Python 3.9+, and Claude Code, Codex, or Antigravity (Agy) on the machine running the agent. Development checks currently use **Herdr App 0.1.15 on macOS**. This is a development snapshot, not a validated cross-platform release.
 
-Project repository: [AIPIXZ/herdr-chat-plus](https://github.com/AIPIXZ/herdr-chat-plus).
+Project repository: [makefiles/herdr-chat-plus](https://github.com/makefiles/herdr-chat-plus), a fork of [AIPIXZ/herdr-chat-plus](https://github.com/AIPIXZ/herdr-chat-plus). Install from this fork: the original has no task card, request marks or diagrams.
 
 Install in these steps, in order. An agent given this repository's address can follow them as written.
 
@@ -84,7 +84,7 @@ Install in these steps, in order. An agent given this repository's address can f
 2. Install the layout and mods:
 
    ```sh
-   git clone https://github.com/AIPIXZ/herdr-chat-plus.git
+   git clone https://github.com/makefiles/herdr-chat-plus.git
    cd herdr-chat-plus
    python3 scripts/install.py --install
    ```
@@ -97,9 +97,9 @@ Install in these steps, in order. An agent given this repository's address can f
    ```
 
    The installer checks the download's SHA-256 and, with that option, leaves your shell profile alone. On older Linux, build it with Rust 1.95 or newer: `cargo install merman-cli --version 0.12.4 --locked`. Chat looks for `merman-cli` on `PATH`, then in `~/.cargo/bin` (where both commands put it) and `~/.local/bin`, and, while a chat with a diagram is shown, looks again about every 30 seconds until it finds one, so a later install needs no restart. `install.py` ends by saying whether it found one.
-4. Ask the person before the rest, which changes their own settings: the task list setting of each agent (see [The agent's task list](#the-agents-task-list)) and routes to other machines (**Settings → Machines**).
+4. The installer, and `deploy-mods.py --apply` for an update, ends by naming any agent whose task list setting is off. Offer the person to turn each one on, since it changes their own settings, and do it if they agree (see [The agent's task list](#the-agents-task-list)). Ask before setting up routes to other machines (**Settings → Machines**) too.
 
-For a checkout already on this machine:
+For a checkout already on this machine (one of the original repository: first `git remote set-url origin https://github.com/makefiles/herdr-chat-plus.git` and `git pull`):
 
 ```sh
 python3 scripts/deploy-mods.py --check  # detect stale/overwritten installed code

@@ -30,6 +30,42 @@ class InstallTests(unittest.TestCase):
         self.assertIn(f'/download/v{install.MERMAN}/merman-cli-installer.sh | sh', out.getvalue())
         self.assertIn(f'cargo install merman-cli --version {install.MERMAN} --locked', out.getvalue())
 
+    def test_task_note_names_only_the_settings_that_are_off(self):
+        def note(user, found=None):
+            out=io.StringIO()
+            with patch.object(install.shutil, 'which', return_value=found), contextlib.redirect_stdout(out):
+                install.task_note(user)
+            return out.getvalue()
+        with tempfile.TemporaryDirectory() as tmp:
+            user=Path(tmp)
+            self.assertIn('no task setting found off', note(user))
+            # An agent installed but never run has no settings folder yet.
+            text=note(user, '/bin/agent')
+            self.assertIn('Claude Code: "env"', text)
+            self.assertIn('Codex: tools.update_plan.enabled = true', text)
+            (user/'.claude').mkdir(); (user/'.codex').mkdir()
+            claude=user/'.claude/settings.json'; codex=user/'.codex/config.toml'
+            claude.write_text(json.dumps({'env':None}))
+            self.assertIn('Claude Code: "env"', note(user))
+            claude.write_text('{not json')
+            self.assertIn('Claude Code: could not tell', note(user))
+            claude.write_text(json.dumps({'env':{'CLAUDE_CODE_ENABLE_TODO_TOOLS':'1'}}))
+            codex.write_text('model = "x"\n\n[tools.update_plan]\nenabled = true\n', encoding='utf-8')
+            self.assertIn('no task setting found off', note(user))
+            # Other spellings of the same table: never asked to add a second one.
+            for text in ['[tools]\nupdate_plan = { enabled = true }\n', 'tools.update_plan.enabled = true\n',
+                         '[tools.update_plan]\n  x = ["a"]\n  enabled = true\n# 한글\n']:
+                codex.write_text(text, encoding='utf-8')
+                self.assertNotIn('Codex: tools.update_plan.enabled = true', note(user), text)
+            codex.write_text('[tools.update_plan]\nenabled = false\n', encoding='utf-8')
+            self.assertIn('Codex: tools.update_plan.enabled = true', note(user))
+            codex.write_text('[tools.update_plan]\nother = 1\n', encoding='utf-8')
+            self.assertIn('Codex: could not tell' if sys.version_info < (3, 11) else 'Codex: tools.update_plan.enabled = true', note(user))
+            codex.write_text('note = """\n[tools.update_plan]\nenabled = true\n"""\n[tools.update_plan]\nenabled = false\n', encoding='utf-8')
+            self.assertIn('Codex: tools.update_plan.enabled = true', note(user))
+            codex.write_text('model = "x"\n# update_plan is not set\n', encoding='utf-8')
+            self.assertIn('Codex: tools.update_plan.enabled = true', note(user))
+
     def test_dry_run_does_not_write(self):
         with tempfile.TemporaryDirectory() as tmp:
             home=Path(tmp)/'home'

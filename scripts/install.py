@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -76,6 +77,77 @@ def diagram_note():
     print(f"  curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Latias94/merman/releases/download/v{MERMAN}/merman-cli-installer.sh | sh -s -- --no-modify-path")
     print(f'  On Linux with glibc older than 2.38, build it instead: cargo install merman-cli --version {MERMAN} --locked')
 
+# The task card shows the list each agent keeps with its own tool. Chats started
+# from Chat turn the tool on; agents started elsewhere need it in their settings.
+# Each check gives None when it can't tell, so nobody is told to add what is there.
+def claude_tasks_on(user):
+    try:
+        settings = json.loads((user/'.claude/settings.json').read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return None
+    env = settings.get('env') if isinstance(settings, dict) else None
+    return isinstance(env, dict) and env.get('CLAUDE_CODE_ENABLE_TODO_TOOLS') == '1'
+
+# TOML spells one table several ways, and a second [tools.update_plan] makes
+# Codex refuse the file.
+def codex_tasks_on(user):
+    try:
+        text = (user/'.codex/config.toml').read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return None
+    try:
+        import tomllib
+    except ImportError:
+        return codex_usual_spelling(text)
+    try:
+        tools = tomllib.loads(text).get('tools')
+    except ValueError:
+        return None
+    plan = tools.get('update_plan') if isinstance(tools, dict) else None
+    return isinstance(plan, dict) and plan.get('enabled') is True
+
+# Without a TOML reader: the usual spelling only, a [tools.update_plan] table
+# with its own enabled line. Any other mention of update_plan is unclear.
+def codex_usual_spelling(text):
+    text = re.sub(r"'''.*?'''|\"\"\".*?\"\"\"", '', text, flags=re.S)
+    table = re.search(r'^[ \t]*\[[ \t]*tools\.update_plan[ \t]*\][ \t]*(?:#.*)?$((?:\n(?![ \t]*\[).*)*)', text, re.M)
+    enabled = table and re.search(r'^[ \t]*enabled[ \t]*=[ \t]*(true|false)\b', table.group(1), re.M)
+    if enabled:
+        return enabled.group(1) == 'true'
+    return None if re.search(r'^[^#\n]*update_plan', text, re.M) else False
+
+def task_settings_off(user):
+    agents = [('claude', 'Claude Code', claude_tasks_on, '~/.claude/settings.json',
+               '"env": {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"} in ~/.claude/settings.json, '
+               'and a line in CLAUDE.md asking for TaskCreate and TaskUpdate'),
+              ('codex', 'Codex', codex_tasks_on, '~/.codex/config.toml',
+               'tools.update_plan.enabled = true in ~/.codex/config.toml (change the value where the file already sets it: '
+               'a second [tools.update_plan] table breaks the file), '
+               'and a line in AGENTS.md asking for update_plan with every step written out')]
+    lines = []
+    for command, label, on, path, wanted in agents:
+        if not ((user/('.'+command)).is_dir() or shutil.which(command)):
+            continue
+        state = on(user)
+        if state is None:
+            lines.append(f'{label}: could not tell from {path}; check it before changing anything. Wanted: {wanted}')
+        elif not state:
+            lines.append(f'{label}: {wanted}')
+    return lines
+
+def task_note(user=None):
+    lines = task_settings_off(user or Path.home())
+    if not lines:
+        print('Task card: no task setting found off for Claude Code or Codex here.')
+        return
+    print('Task card: on in chats started from Chat. For agents started elsewhere, offer the person these changes to their own settings:')
+    for line in lines:
+        print('  '+line)
+
 def run(command, home, check=True):
     return subprocess.run(command, env={**os.environ, 'HERDR_APP_HOME': str(home)}, check=check)
 
@@ -100,6 +172,7 @@ def main():
             print('All Herdr Chat Plus layout/mod files match this checkout.')
         run([binary, 'status'], home, check=False)
         diagram_note()
+        task_note()
         return 1 if mismatches else 0
     if not (args.install or args.update):
         print('Would install/update', len(files()), 'files in', home)
@@ -144,6 +217,7 @@ def main():
     print('Updated. Supported Claude/Codex terminals now show Chat / TUI, even before a chat exists.')
     print('Only layout/mod files and a non-conflicting shortcut were installed. Existing sessions and Chat bindings were not changed.')
     diagram_note()
+    task_note()
     return 0
 
 if __name__ == '__main__':

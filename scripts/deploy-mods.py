@@ -71,6 +71,7 @@ def main():
         raise RuntimeError('Installed mods changed during deployment: '+', '.join(map(str, remaining)))
     print('Backup:', backup)
     print('All mod files match Herdr Chat Plus. Layout, keys and session state were preserved.')
+    install.task_note()
     return 0
 
 
