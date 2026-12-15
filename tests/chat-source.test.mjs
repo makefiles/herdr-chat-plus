@@ -96,6 +96,12 @@ test("Tail preserves exact byte offsets when initial tail boundary splits multi-
     const next = await tail.read();
     assert.equal(next.length, 1);
     assert.deepEqual(JSON.parse(next[0]), { id: 3, text: "后续新增消息不会丢失" });
+    assert.equal(tail.replaced, false);
+
+    // A shorter log in its place is another conversation.
+    writeFileSync(file, line2);
+    await tail.read();
+    assert.equal(tail.replaced, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -168,6 +168,8 @@ export class Tail {
     this.offset = null;
     this.skipFirst = false;
     this.truncated = false;
+    // The log got shorter: another one took its place.
+    this.replaced = false;
   }
 
   async read() {
@@ -185,6 +187,7 @@ export class Tail {
       const prevOff = this.offset;
       this.offset = nextOff;
       if (first) this.truncated = Boolean(trunc);
+      else if (fileSize < prevOff) this.replaced = true;
       this.skipFirst = Boolean(nextSkip);
       if (targetSize === null) targetSize = fileSize;
       const body = nl < 0 ? "" : r.stdout.slice(nl + 1);

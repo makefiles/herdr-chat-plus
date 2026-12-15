@@ -2089,6 +2089,7 @@ export default class Chat extends View {
       try {
         const lines = await state.tail.read();
         if (state.gen !== this.gen) return 0;
+        if (state.tail.replaced) { this.start(this.file, machineOf(this.term), state.kind, cx); return 0; }
         this.truncated = state.tail.truncated;
         if (lines.length) {
           for (const l of lines) this.t.feed(l);
@@ -2159,8 +2160,9 @@ export default class Chat extends View {
     const tailState = { gen, tail, kind, ready: false, chain: Promise.resolve() };
     this.activeTail = tailState;
     const dir = file.slice(0, file.lastIndexOf("/"));
-    const waitForChange = folderPoll(watchFolder, cx.timer, dir);
     cx.spawn(async (cx) => {
+      // With this cx: the one of a click is gone once the click is over.
+      const waitForChange = folderPoll(watchFolder, cx.timer, dir);
       try {
         const prevVisible = previous ? withChanges(compactSettings(previous.entries)).length : 0;
         let targetBytes = moreBytes ?? this.historyBytes;
@@ -2182,7 +2184,15 @@ export default class Chat extends View {
             if (gen !== this.gen) return;
           }
           transcript = previous ? new Transcript(kind) : this.t;
-          for (const line of lines) transcript.feed(line);
+          let since = Date.now();
+          for (const line of lines) {
+            transcript.feed(line);
+            if (Date.now() - since < 100) continue;
+            // The app stops a script that runs for too long at a stretch.
+            await sleep(cx, 0);
+            if (gen !== this.gen) return;
+            since = Date.now();
+          }
           if (!previous || !tail.truncated) break;
           if (withChanges(compactSettings(transcript.entries)).length > prevVisible) break;
           targetBytes += 4 * 1024 * 1024;
