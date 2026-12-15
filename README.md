@@ -12,6 +12,7 @@ Based on [naruse/herdr-chat](https://github.com/naruse/herdr-chat). The original
 
 - **Chat and TUI, one agent.** Switch views of the same Claude Code, Codex, or Antigravity (Agy) terminal, including agents on remote machines.
 - **Files and changes beside the conversation.** Preview Markdown, source files and recorded diffs in a sidebar; hover a changed file for a quick diff preview. HTML, PDF, SVG, video and audio links open in the web browser.
+- **The agent's task list in view.** A card beside the conversation shows, under each of your requests, what the agent has finished and what it is on, and when it waits for you.
 - **Follow-ups without interrupting.** Queue messages while the agent works, send a selected message instantly, and retry failed deliveries.
 - **A comfortable native chat UI.** Rich Markdown, attachments, image preview with zoom and copy, and matching Catppuccin light and dark themes.
 
@@ -20,6 +21,18 @@ Based on [naruse/herdr-chat](https://github.com/naruse/herdr-chat). The original
 In **Settings → Machines**, save multiple SSH addresses or aliases for the same machine. Add a route, switch with **Use**, or remove an unused route; the current route is highlighted. This lets you choose the appropriate connection for your network without adding the same machine again.
 
 ![Machine settings with multiple SSH routes and the current route highlighted](screenshots/machine-routes.png)
+
+### The agent's task list
+
+The card reads the list each agent keeps with its own tool, and stays hidden while there is none. Whether an agent keeps one depends on its settings:
+
+| Agent | Tool | To turn it on |
+|---|---|---|
+| Claude Code | `TaskCreate`, `TaskUpdate` | `"env": { "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" }` in `~/.claude/settings.json`; newer models leave the tools out otherwise |
+| Codex | `update_plan` | `[tools.update_plan]` with `enabled = true` in `~/.codex/config.toml` |
+| Antigravity (Agy) | `update_steps` | Nothing, from 1.5.16 |
+
+Claude Code and Codex seldom use the tool on their own. A line in `CLAUDE.md` or `AGENTS.md` that asks for it by name helps. For Codex, ask for every step and status as plain strings: the card reads the call and never runs its script.
 
 ## Install and update
 

@@ -61,7 +61,7 @@ test('coming back on screen reads the log without waiting for the timer',async()
   Object.assign(s.view,{chatVisible:()=>visible,loadUsageLimits(){},cacheShown(){},syncAsking(){},check(){},gen:0});
   const turns=()=>new Promise(resolve=>setImmediate(resolve));
   const cx={spawn(fn){fn(this);},notify(){},timer:{after:()=>({cancel(){}})}};
-  Object.assign(s.context,{Transcript:class {entries=[];feed(){}},Tail:class {async read(){reads++;return [];}},
+  Object.assign(s.context,{Transcript:class {entries=[];feed(){}},TaskList:class {},Tail:class {async read(){reads++;return [];}},
     folderPoll:()=>()=>new Promise(()=>{}),watchFolder:()=>{},machineOf:()=>null});
   s.view.start('/p/log.jsonl',null,'agy',cx);await turns();
   assert.equal(reads,1);

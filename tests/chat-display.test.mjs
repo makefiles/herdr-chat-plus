@@ -56,3 +56,8 @@ test('command previews flatten script whitespace into a single readable line wit
  assert.equal(commandPreview(command),"python3 - <<'PY' from pathlib import Path print('hello') PY");
  assert.ok(command.includes('\n'));assert.equal(commandPreview(null),'');
 });
+test('a reply that ends by asking the person',async()=>{
+ const {asksPerson}=await load('display');
+ for (const text of ['커밋할까요? [승인 / 의견]','Push these two? [Approve / Number / Comment]','Shall I commit?','어느 쪽이 좋을까요?**']) assert.equal(asksPerson(text),true,text);
+ for (const text of ['적용했습니다.','결과는 [링크](a/b) 에 있습니다.','배열 a[i/2]를 씁니다.','',null]) assert.equal(asksPerson(text),false,String(text));
+});

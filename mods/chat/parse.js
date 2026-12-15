@@ -409,6 +409,7 @@ export class Transcript {
       this.issue = null;
     }
     this.answerQuestion(text || null);
+    if (text) this.request = text;
     this.push({ kind: "user", text, images, files, ...(incoming.from ? { from: incoming.from } : {}) });
     if (this.turnState) {
       this.turnState.userCount++;
@@ -521,6 +522,7 @@ export class Transcript {
       else if (this.kind === "agy") this.agy(d);
       else this.claude(d);
     } catch {}
+    this.tasks?.read(d, this.request);
   }
 
   agy(d) {

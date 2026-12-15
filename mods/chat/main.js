@@ -29,6 +29,7 @@ import { builtinCommands, loadCommands, matchCommands } from "./commands.js";
 import { askSide, sessionOf, control, listSessions, listAgySessions, askCodexSide, codexCalls } from "./sdk.js";
 import { copyText, openInBrowser, pasteImage, pickFiles, imageSize } from "./platform.js";
 import { live, liveSnapshot } from "./stream.js";
+import { TaskList, taskLines } from "./tasks.js";
 import { CodexHandoff } from "./handoff.js";
 import { HandoffTracer } from "./trace.js";
 import { withPending } from "./timeline.js";
@@ -39,7 +40,7 @@ import { fileLink, inBrowser, previewKey, previewLayout } from "./preview.js";
 import { fileNames, linkFiles, keepTildes, keepBreaks, FIND_FILES } from "./links.js";
 import { imageWindow } from "./image-size.js";
 import { diffLines, diffGroups } from "./diff.js";
-import { compactSettings, toolSummary, summaryLine, commandPreview } from "./display.js";
+import { compactSettings, toolSummary, summaryLine, commandPreview, asksPerson } from "./display.js";
 import { toolDetails, withChanges, changeOverview } from "./activity.js";
 import { ChatAttention } from "./attention.js";
 import { IdentifyFeedback, identifyKey } from "./identify.js";
@@ -50,6 +51,8 @@ const ASK_FIRST = "Answer the question above first.";
 
 const CACHE = "data/chat";
 const PAGE = 60;
+// The task card's column beside the conversation, and the least the conversation keeps.
+const TASKS_W = 284, TASKS_MIN = 620;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|tiff?|heic)$/i;
 const AGENTS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
@@ -1649,10 +1652,75 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // The agent's task list: a card in the margin left of the conversation, or one
+  // line above it when folded or when there's no room. That line then opens the
+  // card over the conversation.
+  tasksView(t) {
+    const tasks = this.t?.tasks?.list() ?? [];
+    if (!tasks.length || !this.rowW) return {};
+    const width = this.rowW - (this.side.open ? this.sideW() : 0), margin = (width - 900) / 2;
+    const cardW = Math.round(Math.min(TASKS_W, Math.max(220, margin - 24))), room = cardW + 24;
+    const roomy = width - room >= TASKS_MIN;
+    const beside = roomy && !shared("chat.tasksFolded");
+    const done = tasks.filter((task) => task.status === "completed" || task.status === "skipped");
+    const now = tasks.find((task) => task.status === "in_progress");
+    const count = `${done.length}/${tasks.length}`;
+    // The agent has stopped with steps of the last request still open, or its last reply asks the person.
+    const status = this.terminal()?.status, open = this.t.tasks.open();
+    const reply = this.t?.entries.findLast((entry) => entry.kind === "assistant" || entry.kind === "user");
+    const asks = reply?.kind === "assistant" && asksPerson(reply.text);
+    const waiting = status === "blocked" ? "Needs your answer" : (status === "idle" || status === "done") && (open || asks) ? "Waiting for you" : null;
+    const waitColor = status === "blocked" ? t.blocked : t.accent;
+    const line = beside ? null : h_flex().id("tasks-line").h(32).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+      .cursor_pointer().text_size(12).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { if (roomy) setShared("chat.tasksFolded", false); else this.tasksOpen = !this.tasksOpen; cx.notify(); })
+      .child(div().flex_none().font_semibold().child("Tasks"))
+      .child(div().flex_none().text_color(t.dim).child(count))
+      .child(div().flex_1().min_w(0).truncate().text_color(waiting ? waitColor : t.muted).child(waiting ?? (now ? now.activeForm || now.text : "")))
+      .child(svg("mods/chat/icons/chevron-down.svg").size(12).flex_none().text_color(t.dim));
+    if (!beside && (roomy || !this.tasksOpen)) return { line };
+    // Finished tasks fold into one row, but for the last two.
+    const old = done.length > 3 ? done.slice(0, -2) : [];
+    const working = this.terminal()?.status === "working";
+    const row = (task, i) => {
+      const finished = done.includes(task), active = task.status === "in_progress", failed = task.status === "failed";
+      return h_flex().id(`task-${i}`).gap(8).items_start().text_size(12.5).line_height("18px")
+        .child(div().flex_none().w(14).text_color(failed ? t.blocked : finished ? t.done : active ? t.accent : t.dim)
+          .when(active && working, (el) => el.frames(SPINNER, 90))
+          .when(!active || !working, (el) => el.child(failed ? "✕" : task.status === "skipped" ? "–" : finished ? "✓" : active ? "●" : "○")))
+        .child(div().flex_1().min_w(0).text_color(finished ? t.dim : active ? t.foreground : t.muted)
+          .when(active, (el) => el.font_medium()).child(active && task.activeForm ? task.activeForm : task.text));
+    };
+    const shown = tasks.filter((task) => this.tasksAll || !old.includes(task));
+    const card = v_flex().id("tasks-card").w(beside ? cardW : TASKS_W).max_h(Math.max(160, this.viewH - 24)).rounded(14).border_1().border_color(t.border).bg(t.popover).shadow_md()
+      .child(h_flex().h(36).flex_none().pl(14).pr(8).gap(8).items_center().text_size(12.5)
+        .child(div().font_semibold().child("Tasks")).child(div().text_color(t.dim).child(count))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(waitColor).child(waiting ?? ""))
+        .child(div().id("tasks-fold").px(6).py(4).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Fold")
+          .on_click((_e, cx) => { if (beside) setShared("chat.tasksFolded", true); this.tasksOpen = false; cx.notify(); })
+          .child(svg("mods/chat/icons/chevron-down.svg").size(12).text_color(t.muted))))
+      .child(v_flex().id("tasks-list").min_h(0).overflow_y_scrollbar().px(14).pb(12).gap(7)
+        .when(old.length > 0, (el) => el.child(h_flex().id("tasks-old").gap(8).items_center().cursor_pointer().text_size(12).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { this.tasksAll = !this.tasksAll; cx.notify(); })
+          .child(div().w(14).flex_none().child(this.tasksAll ? "▾" : "▸")).child(`${old.length} finished earlier`)))
+        .children(shown.flatMap((task, i) => [
+          // Each request's steps sit under its first line.
+          ...(task.req && task.req !== shown[i - 1]?.req ? [div().id(`task-req-${i}`).when(i > 0, (el) => el.mt(5)).truncate().text_size(11.5).text_color(t.dim)
+            .tooltip(task.req.slice(0, 300)).child(summaryLine(task.req))] : []),
+          row(task, i),
+        ])));
+    // The conversation stays centered and moves over only by what the card lacks.
+    const pad = beside ? Math.round(Math.min(room - 16, Math.max(0, 2 * (room - margin)))) : 0;
+    return { line, pad, card: div().absolute().top(beside ? 12 : 40).left(12).child(card) };
+  }
+
+  // From the whole row: a width from the conversation's own, which this one changes, can flicker.
+  sideW() { return Math.round(Math.min(420, Math.max(300, ((this.rowW ?? 0) + 360) * 0.265))); }
+
   // The side chat pane, beside the conversation.
   sidePane(t) {
     const S = this.side;
-    const w = Math.round(Math.min(420, Math.max(300, (this.width + 360) * 0.36)));
+    const w = this.sideW();
     const bubble = (x, i) => v_flex().gap(8)
       .child(h_flex().w_full().justify_end().child(div().max_w(w - 70).px(12).py(8).rounded(14).bg(t.raised).text_size(12.5).child(x.q)))
       .child(x.pending
@@ -2153,6 +2221,7 @@ export default class Chat extends View {
       this.frozenStart = null;
       this.historyBytes = 4 * 1024 * 1024;
       this.truncated = false;
+      this.tasksOpen = this.tasksAll = false;
     }
     this.error = null;
     let tail = new Tail(file, on, moreBytes ?? this.historyBytes);
@@ -2184,6 +2253,7 @@ export default class Chat extends View {
             if (gen !== this.gen) return;
           }
           transcript = previous ? new Transcript(kind) : this.t;
+          transcript.tasks = previous?.tasks ?? new TaskList();
           let since = Date.now();
           for (const line of lines) {
             transcript.feed(line);
@@ -2210,6 +2280,25 @@ export default class Chat extends View {
         this.syncAsking?.();
         if (this.chatVisible()) { this.cacheShown(cx); cx.notify(); }
         this.loadUsageLimits(this.terminal(), kind, cx);
+        if (tail.truncated && !previous) {
+          const all = await taskLines(file, on).catch(() => []);
+          if (gen !== this.gen) return;
+          if (all.length) {
+            // Read as the chat reads, so each task learns the request it was made under.
+            const whole = new Transcript(kind);
+            whole.tasks = new TaskList();
+            let since = Date.now();
+            for (const line of all) {
+              whole.feed(line);
+              if (Date.now() - since < 100) continue;
+              await sleep(cx, 0);
+              if (gen !== this.gen) return;
+              since = Date.now();
+            }
+            transcript.tasks = whole.tasks;
+            if (this.chatVisible()) cx.notify();
+          }
+        }
         if (!previous && (kind === "codex" || kind === "claude") && this.term && this.terminal()?.status !== "working" && !this.codexHandoff?.seeded) {
           const term = this.term;
           cx.spawn(async () => {
@@ -4300,6 +4389,7 @@ export default class Chat extends View {
           .child("Run /status in TUI, select the Session tab if shown, then return and check again."))
         .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.dim).child(String(this.error))));
     }
+    const tasks = this.dialog ? {} : this.tasksView(t);
     return v_flex().id("root").size_full().bg(t.background).rounded_b(9).overflow_hidden().text_color(t.foreground).text_size(14)
       .key_context(this.presentation ? "ChatRoot ChatPresentation" : "ChatRoot")
       .on_action("chat_no_split", (_e, cx) => cx.stop_propagation())
@@ -4311,8 +4401,14 @@ export default class Chat extends View {
         .child(div().id("close-chat").px(12).py(5).rounded(6).cursor_pointer().bg(t.solid).text_color(t.solid_foreground)
           .hover((s) => s.opacity(0.88)).on_click(() => this.closeChat()).child("Close chat"))))
       .when(!this.dialog, (el) => el.child(this.header(term, t))
-        .child(h_flex().flex_1().min_h(0)
-          .child(this.focusOnClick(v_flex().id("chat-column").flex_1().min_w(0).h_full()).child(this.body(t)).child(this.footer(term, t)))
+        .child(h_flex().id("chat-row").flex_1().min_h(0).items_start()
+          .on_size_change((size, cx) => {
+            const width = size.width / (Number(settings().zoom) || 1);
+            if (this.rowW !== width) { this.rowW = width; cx.notify(); }
+          })
+          .child(this.focusOnClick(v_flex().id("chat-column").relative().flex_1().min_w(0).h_full().pl(tasks.pad ?? 0))
+            .when(Boolean(tasks.line), (el) => el.child(tasks.line)).child(this.body(t)).child(this.footer(term, t))
+            .when(Boolean(tasks.card), (el) => el.child(tasks.card)))
           .when(this.side.open, (el) => el.child(this.sidePane(t)))))
       .when(this.dialog, (el) => el.child(this.newChat(t)).child(this.footer(term, t)));
   }

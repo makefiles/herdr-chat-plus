@@ -23,6 +23,8 @@ export function compactSettings(entries) {
 }
 // GPUI truncates horizontal overflow but still honors embedded newlines.
 export const summaryLine = text => String(text ?? "").split(/\r?\n/).find(line => line.trim())?.trim() ?? "";
+// Whether a reply ends by asking the person: a question, or choices such as "[Approve / Comment]".
+export const asksPerson = text => /(?:[?？]|\[[^\]\n]*\/[^\]\n]*\])[\s*_`)」』"']*$/.test(String(text ?? "").slice(-300));
 export const commandPreview = text => String(text ?? "").replace(/\s+/g, " ").trim();
 export function toolSummary(items, running = false) {
   const active = running && items.find(item => item.result === null);

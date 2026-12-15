@@ -38,7 +38,17 @@ function tokens(source) {
   }
   return out;
 }
-function calls(source) {
+// The list of work an agent sends whole each time: Claude Code's TodoWrite,
+// Codex's update_plan, Antigravity's update_steps. Null when the call isn't one.
+const LISTS={TodoWrite:'todos',update_plan:'plan',update_steps:'steps'};
+export function planItems({name,input}) {
+  let items=input?.[LISTS[name]];
+  if(typeof items==='string'){try{items=JSON.parse(items);}catch{}}
+  if(!Array.isArray(items))return null;
+  return items.filter(item=>item?.content??item?.step??item?.title).map(item=>({text:String(item.content??item.step??item.title),
+    activeForm:item.activeForm??'',status:item.status==='done'?'completed':item.status??'pending'}));
+}
+export function calls(source) {
   if(source.length>256000)return [];
   const ts=tokens(source), out=[];
   for(let i=0;i<ts.length-4;i++) {
@@ -56,6 +66,18 @@ function calls(source) {
       }
     }
     if(name==='write_stdin')out.push({name,input:{}});
+    if(name==='update_plan'&&first.value==='{') {
+      const plan=[];let depth=1;
+      for(let j=i+5;j<ts.length&&depth;j++) {
+        const t=ts[j];
+        if(t.type==='punct'&&'{['.includes(t.value))depth++;
+        if(t.type==='punct'&&'}]'.includes(t.value))depth--;
+        if(depth!==3||ts[j+1]?.value!==':'||ts[j+2]?.type!=='string'||!['step','status'].includes(t.value))continue;
+        if(!plan.length||t.value in plan.at(-1))plan.push({});
+        plan.at(-1)[t.value]=ts[j+2].value;
+      }
+      if(plan.length)out.push({name,input:{plan}});
+    }
   }
   return out;
 }
@@ -119,15 +141,9 @@ export function toolDetails(item) {
         const lineCount = text ? text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length : 0;
         const diff = text ? text.replace(/\r\n/g, "\n").split("\n").map((l) => `+${l}`).join("\n") : "";
         changes.push({ path: writePath, added: lineCount, removed: 0, operation: "add", diff });
-      } else if (action.name === "TodoWrite" && Array.isArray(action.input?.todos)) {
-        for (const t of action.input.todos) {
-          if (t?.content) todos.push({ text: String(t.content), activeForm: t.activeForm ?? "", status: t.status ?? "pending" });
-        }
-      } else if (action.name === "update_plan" && Array.isArray(action.input?.plan)) {
-        if (typeof action.input.explanation === "string" && action.input.explanation.trim()) planExplanation = action.input.explanation.trim();
-        for (const t of action.input.plan) {
-          if (t?.step) todos.push({ text: String(t.step), activeForm: "", status: t.status ?? "pending" });
-        }
+      } else {
+        todos.push(...planItems(action) ?? []);
+        if (action.name === "update_plan" && typeof action.input?.explanation === "string" && action.input.explanation.trim()) planExplanation = action.input.explanation.trim();
       }
     }
     const name=todos.length?'Plan':changes.length?'Edit':commands.length?'Bash':wait?'Wait':wrapper?'Tool script':item.name;

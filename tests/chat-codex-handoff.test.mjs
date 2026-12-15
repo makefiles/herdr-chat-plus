@@ -67,6 +67,7 @@ function makeChatClass(overrides = {}) {
     Outbox,
     outboxScope,
     Transcript,
+    TaskList: class { read() {} list() { return []; } },
     CodexHandoff,
     HandoffTracer,
     live,
