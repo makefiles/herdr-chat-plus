@@ -1,30 +1,42 @@
 # Herdr Chat Plus
 
-A native [Herdr](https://herdr.dev) layout for existing Claude Code, Codex, and Antigravity (Agy) terminals. **Chat / TUI** switches how you see the same running terminal. Chat does not create another shared terminal pane; TUI keeps Herdr's normal splits.
+A [Herdr](https://herdr.dev) layout that shows a Claude Code, Codex or Antigravity (Agy) terminal as a chat. One switch turns the pane back into the terminal itself.
 
-Based on [naruse/herdr-chat](https://github.com/naruse/herdr-chat). The original MIT license and author attribution are retained. Herdr Chat Plus is an independent layout project, not an official Herdr distribution.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/chat-dark.png">
+  <img alt="Herdr Chat Plus: a conversation with an agent, and the files it changed in the sidebar" src="screenshots/chat-light.png">
+</picture>
 
-![Herdr Chat Plus in dark theme](screenshots/chat-dark.png)
+Based on [naruse/herdr-chat](https://github.com/naruse/herdr-chat), with its MIT license and author attribution kept. Not an official Herdr distribution.
 
-![Herdr Chat Plus in light theme](screenshots/chat-light.png)
+## One terminal, two views
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/structure-dark.png">
+  <img alt="Chat reads the agent's conversation log and types your message into the agent's terminal. TUI shows that same terminal. A Chat / TUI switch in the pane flips between them, for agents on this machine or over SSH." src="screenshots/structure-light.png" width="760">
+</picture>
+
+Chat opens no second terminal, and TUI keeps Herdr's normal splits.
 
 ## Features
 
-- **Chat and TUI, one agent.** Switch views of the same Claude Code, Codex, or Antigravity (Agy) terminal, including agents on remote machines.
-- **Files and changes beside the conversation.** Preview Markdown, source files and recorded diffs in a sidebar; hover a changed file for a quick diff preview. HTML, PDF, SVG, video and audio links open in the web browser.
-- **The agent's task list in view.** A card beside the conversation shows, under each of your requests, what the agent has finished and what it is on, and when it waits for you.
-- **Follow-ups without interrupting.** Queue messages while the agent works, send a selected message instantly, and retry failed deliveries.
-- **A comfortable native chat UI.** Rich Markdown, attachments, image preview with zoom and copy, and matching Catppuccin light and dark themes.
+### Jump to any request
 
-### Multiple routes to one machine
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/rail-dark.png">
+  <img alt="Marks on the right edge of the chat that lead to your requests; hovering one shows the start of the request" src="screenshots/rail-light.png" width="630">
+</picture>
 
-In **Settings → Machines**, save multiple SSH addresses or aliases for the same machine. Add a route, switch with **Use**, or remove an unused route; the current route is highlighted. This lets you choose the appropriate connection for your network without adding the same machine again.
-
-![Machine settings with multiple SSH routes and the current route highlighted](screenshots/machine-routes.png)
+The marks on the right lead to your requests: hover one to see the start of the request, click it to go there. Search results (Ctrl+F, or ⌘F on macOS) jump the same way, and PageUp / PageDown turn a page.
 
 ### The agent's task list
 
-The card reads the list each agent keeps with its own tool, and stays hidden while there is none. Whether an agent keeps one depends on its settings:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/tasks-dark.png">
+  <img alt="Task card: two steps done, one in progress, two to do" src="screenshots/tasks-light.png" width="300">
+</picture>
+
+Under each of your requests, what the agent has finished, what it is on, and when it waits for you. The card reads the list each agent keeps with its own tool, and stays hidden while there is none:
 
 | Agent | Tool | To turn it on |
 |---|---|---|
@@ -34,9 +46,31 @@ The card reads the list each agent keeps with its own tool, and stays hidden whi
 
 Claude Code and Codex seldom use the tool on their own. A line in `CLAUDE.md` or `AGENTS.md` that asks for it by name helps. For Codex, ask for every step and status as plain strings: the card reads the call and never runs its script.
 
-### Mermaid diagrams
+### Diagrams in replies
 
-A `` ```mermaid `` block in a reply shows as a picture, with **Code** to see its source. The picture comes from [merman](https://github.com/Latias94/merman), a Mermaid renderer that needs no browser, in Mermaid's own light or dark theme and its Recursive font. Install `merman-cli` as in step 3 below. Without it, or when a diagram has an error, the block stays as code.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/mermaid-dark.png">
+  <img alt="A Mermaid state diagram drawn inside a reply, with a Code button beside it" src="screenshots/mermaid-light.png">
+</picture>
+
+A `` ```mermaid `` block shows as a picture, and **Code** shows its source. Pictures come from [merman](https://github.com/Latias94/merman), which needs no browser: install `merman-cli` as in step 3 below. Without it, or when a diagram has an error, the block stays code.
+
+### Quote a reply
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/quote-dark.png">
+  <img alt="Text selected in a reply with a Quote button, then that text quoted in the message box above a question" src="screenshots/quote-light.png">
+</picture>
+
+Select text in a reply and press **Quote**: it goes into your message as a quote.
+
+### Also
+
+- Files and diffs beside the conversation, with a quick diff when you hover a changed file. HTML, PDF, SVG, video and audio open in the browser.
+- Messages typed while the agent works wait in a queue. **Instant** sends one now, and a failed send can be retried.
+- A paste of 25 lines or 1,500 characters goes as a text file, so the message box stays readable.
+- Image preview with zoom and copy, attachments, Markdown tables, and Catppuccin light and dark themes.
+- Several SSH routes to one machine, switched in **Settings → Machines** ([screenshot](screenshots/machine-routes.png)).
 
 ## Install and update
 
@@ -62,7 +96,7 @@ Install in these steps, in order. An agent given this repository's address can f
    curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Latias94/merman/releases/download/v0.12.4/merman-cli-installer.sh | sh -s -- --no-modify-path
    ```
 
-   The installer checks the download's SHA-256 and, with that option, leaves your shell profile alone. On older Linux, build it with Rust 1.95 or newer: `cargo install merman-cli --version 0.12.4 --locked`. Chat looks for `merman-cli` on `PATH`, then in `~/.cargo/bin` (where both commands put it) and `~/.local/bin`. `install.py` ends by saying whether it found one.
+   The installer checks the download's SHA-256 and, with that option, leaves your shell profile alone. On older Linux, build it with Rust 1.95 or newer: `cargo install merman-cli --version 0.12.4 --locked`. Chat looks for `merman-cli` on `PATH`, then in `~/.cargo/bin` (where both commands put it) and `~/.local/bin`, and, while a chat with a diagram is shown, looks again about every 30 seconds until it finds one, so a later install needs no restart. `install.py` ends by saying whether it found one.
 4. Ask the person before the rest, which changes their own settings: the task list setting of each agent (see [The agent's task list](#the-agents-task-list)) and routes to other machines (**Settings → Machines**).
 
 For a checkout already on this machine:
@@ -74,11 +108,16 @@ python3 scripts/install.py --diagnose  # read-only file/routing checks
 python3 scripts/install.py --update   # back up and replace the layout/mod files
 ```
 
+<details>
+<summary>What the installer touches</summary>
+
 Use only this Herdr Chat Plus checkout for updates. The old `herdr-chat/customized` tree shares mod names and can overwrite fixes if copied over this installation.
 
 Read `~/.config/herdr-app/AGENTS.md` before installing. `--install` refuses existing Chat names. `--update` backs up replaced files, preserves a conflicting New Chat shortcut, and selects the Chat layout. `--home PATH` or `HERDR_APP_HOME` chooses another app home. Without a mode, the installer only prints a dry run.
 
-The seven mods and the runtime layout still use their established names: `chat`, `chat-file`, `chat-preview`, `chat-pane`, `chat-tabs`, `spaces-chat`, and `agents-chat`. This is intentional for existing customized installations. **The package shares the `chat` namespace with the original layout; they cannot be installed side by side under those names.** No session migration or core-document reset is part of the installer. Another Mac must separately configure its connection to the terminal's machine.
+The seven mods and the runtime layout keep their established names: `chat`, `chat-file`, `chat-preview`, `chat-pane`, `chat-tabs`, `spaces-chat`, and `agents-chat`, so existing customized installations keep working. **The package shares the `chat` namespace with the original layout; they cannot be installed side by side under those names.** The installer migrates no sessions and resets no core documents. Another computer must set up its own connection to the terminal's machine.
+
+</details>
 
 ## Development
 
@@ -89,16 +128,16 @@ python3 scripts/check.py           # structure, syntax, shared copies, JS/Python
 python3 scripts/check.py --native  # also check all seven mods in the installed Herdr runtime
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for module ownership and shared-code rules, [RECIPE.md](RECIPE.md) for the layout contract, and the [release checklist](docs/release-checklist.md) for remaining manual validation. The version and mod manifest live in [package.json](package.json); `private: true` prevents accidental npm publication; the GitHub repository is public.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for module ownership and shared-code rules, [RECIPE.md](RECIPE.md) for the layout contract, and the [release checklist](docs/release-checklist.md) for remaining manual validation. The version and mod manifest live in [package.json](package.json); `private: true` prevents accidental npm publication.
 
 ## Limits
 
-- Transcript adapters currently support Claude Code, Codex, and Antigravity (Agy). Other agents, including Grok, need an adapter.
-- Existing Codex terminals may require `/status` to establish identity. Chat does not choose the newest log as a substitute for identity.
-- Queue state is local to this Chat client. Automatic delivery requires Herdr running; other clients have separate queues.
-- File previews are read-only and refresh on request. Diff is the historical patch recorded in the transcript; File is current disk content. Source previews stop at 400,000 characters; binary image previews are limited to 5 MiB and can be opened in the zoom window. Line references are displayed in the path but do not yet move the code editor cursor.
-- Native terminal drawing, scrollback and multi-client TUI behavior belong to Herdr App/Core; this layout cannot replace their renderer.
+- Transcript adapters cover Claude Code, Codex, and Antigravity (Agy). Other agents, including Grok, need an adapter.
+- An existing Codex terminal may need `/status` before Chat can tell which session it is. Chat never takes the newest log as a substitute.
+- The queue belongs to this Chat client and sends only while Herdr runs. Other clients keep their own.
+- File previews are read-only and refresh on request. Diff is the patch recorded in the transcript; File is what is on disk now. Source previews stop at 400,000 characters and image previews at 5 MiB; an image preview opens in the zoom window. Line references show in the path but do not move the editor cursor yet.
+- Terminal drawing, scrollback and multi-client TUI behavior belong to Herdr App and Core; this layout cannot replace their renderer.
 
 ## Attribution
 
-Original Herdr Chat by naruse, under [MIT](LICENSE). Catppuccin palettes retain their [MIT notice](docs/CATPPUCCIN-LICENSE). The Recursive font for diagrams is under the [SIL Open Font License](mods/chat/fonts/LICENSE). Earlier screenshots and documentation are preserved in the [historical README archive](docs/upstream-original.md), rather than presented as the current UI. Changes in this development version are listed in [CHANGELOG.md](CHANGELOG.md).
+Original Herdr Chat by naruse, under [MIT](LICENSE). Catppuccin palettes keep their [MIT notice](docs/CATPPUCCIN-LICENSE). The Recursive font for diagrams is under the [SIL Open Font License](mods/chat/fonts/LICENSE). Earlier screenshots and documentation are in the [historical README archive](docs/upstream-original.md). Changes in this development version are listed in [CHANGELOG.md](CHANGELOG.md).
