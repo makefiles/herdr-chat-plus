@@ -10,7 +10,7 @@ export async function copyText(text) {
   const r = await sh(`
     if command -v pbcopy >/dev/null 2>&1; then printf "%s" "$1" | pbcopy
     elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null 2>&1; then printf "%s" "$1" | wl-copy
-    elif command -v xclip >/dev/null 2>&1; then printf "%s" "$1" | xclip -selection clipboard
+    elif command -v xclip >/dev/null 2>&1; then printf "%s" "$1" | xclip -selection clipboard >/dev/null 2>&1
     elif command -v xsel >/dev/null 2>&1; then printf "%s" "$1" | xsel --clipboard --input
     elif command -v wl-copy >/dev/null 2>&1; then printf "%s" "$1" | wl-copy
     elif q=$(command -v qdbus6 || command -v qdbus) && "$q" org.kde.klipper /klipper >/dev/null 2>&1; then "$q" org.kde.klipper /klipper setClipboardContents "$1"

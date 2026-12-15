@@ -924,13 +924,33 @@ export default class Chat extends View {
     return { x: (point.x - box.x) / zoom, y: (point.y - box.y) / zoom - (this.viewH - this.contentH + this.off) };
   }
 
-  quoteButton(key, t) {
-    return div().id(`quote-${key}`).h(22).px(9).flex().items_center().gap(5).rounded(6).cursor_pointer()
-      .bg(t.popover).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
-      .hover((s) => s.bg(t.hover)).tooltip("Quote the selected text in your message")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); this.press = null; this.quote(cx); })
-      .child("Quote");
+  // A click can clear the native selection before the clipboard write completes.
+  selectionMenu() {
+    return this.quoting() ?? (this.copied?.gen === this.gen ? this.copied : null);
+  }
+
+  selectionTop(y, base) {
+    // Prefer below the selection. In short panes shrink the gap before clipping a button.
+    const at = y + base;
+    if (at + 38 <= this.viewH) return y + 14;
+    if (at >= 38) return y - 38;
+    return Math.max(0, this.viewH - 24) - base;
+  }
+
+  selectionButtons(key, t) {
+    const selection = this.quoting();
+    if (!selection) return h_flex().pl(28)
+      .child(this.tinyButton(`copied-selection-${key}`, "check", "Copied", () => {}, t));
+    const done = this.copied === selection;
+    const click = action => (_e, cx) => {
+      cx.stop_propagation();
+      this.press = null;
+      if (selection && this.quoting() === selection) action(cx);
+    };
+    return h_flex().gap(4)
+      .child(this.tinyButton(`quote-${key}`, "quote", "Quote", click(cx => this.quote(cx)), t))
+      .child(this.tinyButton(`copy-selection-${key}`, done ? "check" : "copy", done ? "Copied" : "Copy",
+        click(cx => this.copyOut(selection.text, selection, cx)), t));
   }
 
   // The selection as a Markdown quote at the end of the message, to answer below it.
@@ -3657,7 +3677,7 @@ export default class Chat extends View {
       // On hover, Copy for the whole reply, in a row under it that's always there.
       return v_flex().id(`row-${e.key}`).w_full().relative().gap(6).text_size(14.5).line_height("24px").on_hover(this.hover(e.key))
         .child(this.reply(e, t))
-        .when(this.quoting()?.key === e.key && !this.selection.at, (row) => row.child(h_flex().absolute().bottom(-4).right(0).child(this.quoteButton(e.key, t))))
+        .when(this.selectionMenu()?.key === e.key && !this.selectionMenu().at, (row) => row.child(h_flex().absolute().bottom(-4).right(0).child(this.selectionButtons(e.key, t))))
         .when(nextKind !== "tools" && nextKind !== "changes", row => row.child(this.replyCopy(e, t)));
     }
     if (e.kind === "thinking") return this.thinkingView(e, t, last);
@@ -4204,6 +4224,7 @@ export default class Chat extends View {
     // measured yet, which keeps the ones below it drawn.
     // The content's top on screen. Each entry's top is kept from the content's
     // top too, for a jump to it.
+    const menu = this.selectionMenu();
     const base = this.viewH - this.contentH + this.off;
     let y = base + 24;
     this.tops = new Map();
@@ -4261,9 +4282,10 @@ export default class Chat extends View {
       }))
       .when(Boolean(streamText), (el) => el.child(v_flex().w_full().mt(streamMt).child(this.entry({ kind: "assistant", text: streamText, key: "streaming" }, t, true))))
       .when(Boolean(this.running), (el) => el.child(v_flex().w_full().mt(runMt).child(this.runningView(t))))
-      .when(Boolean(this.quoting()?.at), (el) => el.child(div().absolute()
-        .left(Math.max(side, Math.min(this.selection.at.x - 32, this.width - side - 72))).top(this.selection.at.y + 14)
-        .child(this.quoteButton(this.selection.key, t))));
+      .when(Boolean(menu?.at), (el) => el.child(div().absolute()
+        .left(Math.max(side, Math.min(menu.at.x - 26, this.width - side - 52)))
+        .top(this.selectionTop(menu.at.y, base))
+        .child(this.selectionButtons(menu.key, t))));
 
     const scroll = div().id("scroll").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => {
