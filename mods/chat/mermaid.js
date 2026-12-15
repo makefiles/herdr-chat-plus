@@ -7,17 +7,20 @@ export const FIND_MERMAN = 'command -v merman-cli || for d in "$HOME/.cargo/bin"
 // diagrams without restarting Herdr.
 export const MERMAN_RETRY = 30000;
 
-// Mermaid's own theme for the chat's light or dark look.
-export const mermaidConfig = (dark) => JSON.stringify({ theme: dark ? "dark" : "default" });
+// Mermaid's own theme for the chat's light or dark look. The picture has no
+// background of its own, so a label on a line is backed by the chat's.
+export const mermaidConfig = (dark, background) =>
+  JSON.stringify({ theme: dark ? "dark" : "default", themeVariables: { edgeLabelBackground: background } });
 
 // How merman-cli draws it as close to Mermaid as an image can be: labels made
 // for an image renderer (resvg, which Herdr's images use) instead of a web
 // page, text turned into shapes, measured and drawn in Recursive Sans Linear,
-// the font Mermaid 12 embeds, and other scripts from the system's fonts.
+// the font Mermaid 12 embeds, and other scripts from the system's fonts, on
+// the chat's own background.
 export const mermaidArgs = (input, config, fonts) => [
   "render", input, "--config-file", config, "--svg-pipeline", "resvg-safe", "--svg-outlines",
   "--font-system", "on", "--font-file", `${fonts}/RecursiveSansLnrSt-Regular.ttf`, "--font-file", `${fonts}/RecursiveSansLnrSt-Bold.ttf`,
-  "--font-family", '"Recursive Sans Linear Static", arial, sans-serif', "--quiet", "--output", "-",
+  "--font-family", '"Recursive Sans Linear Static", arial, sans-serif', "--background", "transparent", "--quiet", "--output", "-",
 ];
 
 export const isMermaid = (lang) => String(lang ?? "").toLowerCase() === "mermaid";

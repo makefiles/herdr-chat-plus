@@ -881,7 +881,8 @@ export default class Chat extends View {
       return div().w_full().relative()
         .child(asCode ? this.markdown(id, `${p.fence}\n${p.code}\n${p.fence}`)
           : h_flex().w_full().justify_center().px(12).pt(36).pb(12).rounded(8).border_1().border_color(t.border)
-            .child(this.img(pic, t, Math.max(240, Math.min(900, this.width - 160)), 640)))
+            // As wide as the inside of this box: the conversation column less padding and borders.
+            .child(this.img(pic, t, Math.max(0, this.width - 2 * Math.max(18, Math.round((this.width - 900) / 2) + 16) - 28), 640)))
         .child(h_flex().absolute().top(5).right(6).gap(4).items_center().px(6).py(2).rounded(6).bg(t.popover).border(0.5).border_color(t.border)
           .when(Boolean(p.lang), (el) => el.child(div().pr(4).text_size(11).text_color(t.dim).child(p.lang)))
           .when(Boolean(pic), (el) => el.child(div().id(`view-${id}`).h(26).px(8).flex().items_center().rounded(6).cursor_pointer()
@@ -3024,7 +3025,7 @@ export default class Chat extends View {
         // Each look's settings are written once: diagrams drawn at the same time read them.
         this.mermaidLooks ??= {};
         this.mermaidLooks[look] ??= fs.mkdir(dir, { recursive: true }).catch(() => {})
-          .then(() => fs.writeFile(`${dir}/${look}.json`, mermaidConfig(dark)))
+          .then(() => fs.writeFile(`${dir}/${look}.json`, mermaidConfig(dark, theme().background)))
           .catch((error) => { delete this.mermaidLooks[look]; throw error; });
         await this.mermaidLooks[look];
         await fs.writeFile(`${dir}/${ref}.mmd`, code);

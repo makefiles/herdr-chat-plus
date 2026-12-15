@@ -62,5 +62,7 @@ test('a Mermaid picture gets a pixel size from its viewBox, and Mermaid settings
  assert.equal(out.svg,'<svg width="421" height="686" id="m" viewBox="4 4 420.5 685.1" role="x"><g/></svg>');
  assert.equal(sizedSvg('<svg width="10"><g/></svg>'),null);assert.equal(sizedSvg('error'),null);
  assert.equal(JSON.parse(mermaidConfig(true)).theme,'dark');assert.equal(JSON.parse(mermaidConfig(false)).theme,'default');
+ // A label on a line sits on the chat's own background, not on a grey box.
+ assert.equal(JSON.parse(mermaidConfig(true,'#1e1e2e')).themeVariables.edgeLabelBackground,'#1e1e2e');
  assert.equal(isMermaid('Mermaid'),true);assert.equal(isMermaid('js'),false);
 });
