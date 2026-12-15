@@ -175,6 +175,20 @@ test("Claude lookup follows a conversation moved to the background, and stays on
   } finally { rmSync(home, { recursive: true }); }
 });
 
+test("Claude lookup takes the conversation the process is in, not one it was named in before /clear", () => {
+  const home = mkdtempSync(join(tmpdir(), "chat-claude-"));
+  try {
+    const script = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nCLAUDE", {});
+    execFileSync("mkdir", ["-p", join(home, ".claude/sessions"), join(home, ".claude/projects/a")]);
+    const log = (id) => join(home, `.claude/projects/a/${id}.jsonl`);
+    for (const id of ["old", "new"]) writeFileSync(log(id), JSON.stringify({ type: "user", message: { role: "user", content: "hi" } }) + "\n");
+    writeFileSync(join(home, ".claude/sessions/999999999.json"), JSON.stringify({ pid: 999999999, sessionId: "new", name: "b",
+      formerNames: [{ name: "a", until: 1, sessionId: "old" }] }));
+    const find = () => execFileSync("sh", ["-c", script, "sh", "999999999"], { encoding: "utf8", env: { ...process.env, HOME: home } }).trim();
+    assert.equal(find(), log("new"));
+  } finally { rmSync(home, { recursive: true }); }
+});
+
 test("a terminal back at its shell has no agent, even with the last status left behind", () => {
   const agentKind = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nagentKind", {});
   const term = (foreground, argv = ["/bin/bash"]) => ({ pid: 10, argv, foreground, report: { app: "antigravity" } });

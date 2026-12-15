@@ -61,7 +61,8 @@ const CLAUDE = `
 for p in "$1" $(pgrep -P "$1"); do
   f="$HOME/.claude/sessions/$p.json"
   [ -f "$f" ] || continue
-  id=$(sed -n 's/.*"sessionId"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$f")
+  # Its own sessionId: after /clear the file also names the one before, in formerNames.
+  id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("sessionId") or "")' "$f" 2>/dev/null)
   [ -n "$id" ] || continue
   log=$(ls "$HOME"/.claude/projects/*/"$id".jsonl 2>/dev/null | head -1)
   [ -n "$log" ] || continue
