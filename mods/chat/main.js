@@ -860,9 +860,10 @@ export default class Chat extends View {
   // chat when one is open; otherwise Play puts the code in the message box.
   reply(e, t) {
     const parts = splitCode(e.text ?? "").flatMap(part => part.md != null ? splitMarkdownTables(part.md) : [part]);
-    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, this.withFileLinks(e, e.text)));
+    const select = this.quoteSelect(e);
+    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, this.withFileLinks(e, e.text), select));
     return v_flex().w_full().gap(8).children(parts.map((p, n) => {
-      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, this.withFileLinks(e, p.md)));
+      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, this.withFileLinks(e, p.md), select));
       if (p.table) return this.markdownTable(`${e.key}-${n}`, p.table, t, e);
       const id = `${e.key}-${n}`;
       const done = this.copied === id;
@@ -886,6 +887,53 @@ export default class Chat extends View {
               cx.notify();
             })));
     }));
+  }
+
+  // Text selected in a reply, for Quote. A reply's parts are separate views:
+  // a view that clears its selection clears only its own. `at` is where the
+  // selection ended, in the scrolling content, so Quote stays beside that text.
+  quoteSelect(e) {
+    return (view, selection, cx) => {
+      if (selection?.text?.trim()) this.selection = { key: e.key, view, text: selection.text, at: this.contentPoint(selection.position), gen: this.gen };
+      else if (this.selection?.view === view) this.selection = null;
+      else return;
+      cx.notify();
+    };
+  }
+
+  // The selection for Quote, while its conversation is still the one shown.
+  quoting() {
+    return this.selection?.gen === this.gen ? this.selection : null;
+  }
+
+  // A window point in the chat's scrolling content, or null when the chat's
+  // place in the window isn't known yet.
+  contentPoint(point) {
+    const box = this.chatBounds, zoom = Number(settings().zoom) || 1;
+    if (!point || !box) return null;
+    return { x: (point.x - box.x) / zoom, y: (point.y - box.y) / zoom - (this.viewH - this.contentH + this.off) };
+  }
+
+  quoteButton(key, t) {
+    return div().id(`quote-${key}`).h(22).px(9).flex().items_center().gap(5).rounded(6).cursor_pointer()
+      .bg(t.popover).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
+      .hover((s) => s.bg(t.hover)).tooltip("Quote the selected text in your message")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); this.press = null; this.quote(cx); })
+      .child("Quote");
+  }
+
+  // The selection as a Markdown quote at the end of the message, to answer below it.
+  quote(cx) {
+    const selection = this.quoting();
+    if (!selection) return;
+    const lines = selection.text.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n");
+    const typed = this.input.value(), end = typed.length;
+    const gap = !typed ? "" : typed.endsWith("\n\n") ? "" : typed.endsWith("\n") ? "\n" : "\n\n";
+    this.own(() => { this.input.set_selected_range({ start: end, end }); this.input.replace(`${gap}${lines}\n\n`); });
+    this.selection = null;
+    this.input.focus();
+    cx.notify();
   }
 
   markdownTable(id, table, t, e) {
@@ -3482,9 +3530,11 @@ export default class Chat extends View {
     });
   }
 
-  markdown(id, text) {
+  // `onSelect`: told what is selected in the text, as a reply's Quote is.
+  markdown(id, text, onSelect) {
     const raw = (key, value) => TextView.markdown(key, value).selectable(true)
-      .on_link_click((url, cx) => this.openFilePreview(url, cx));
+      .on_link_click((url, cx) => this.openFilePreview(url, cx))
+      .when(Boolean(onSelect), (el) => el.on_selection_change((selection, cx) => onSelect(key, selection, cx)));
     if (!text.includes("|")) return raw(id, text);
     const parts = splitMarkdownTables(text);
     if (!parts.some(part => part.table)) return raw(id, text);
@@ -3545,6 +3595,7 @@ export default class Chat extends View {
       // On hover, Copy for the whole reply, in a row under it that's always there.
       return v_flex().id(`row-${e.key}`).w_full().relative().gap(6).text_size(14.5).line_height("24px").on_hover(this.hover(e.key))
         .child(this.reply(e, t))
+        .when(this.quoting()?.key === e.key && !this.selection.at, (row) => row.child(h_flex().absolute().bottom(-4).right(0).child(this.quoteButton(e.key, t))))
         .when(nextKind !== "tools" && nextKind !== "changes", row => row.child(this.replyCopy(e, t)));
     }
     if (e.kind === "thinking") return this.thinkingView(e, t, last);
@@ -4148,7 +4199,9 @@ export default class Chat extends View {
       }))
       .when(Boolean(streamText), (el) => el.child(v_flex().w_full().mt(streamMt).child(this.entry({ kind: "assistant", text: streamText, key: "streaming" }, t, true))))
       .when(Boolean(this.running), (el) => el.child(v_flex().w_full().mt(runMt).child(this.runningView(t))))
-;
+      .when(Boolean(this.quoting()?.at), (el) => el.child(div().absolute()
+        .left(Math.max(side, Math.min(this.selection.at.x - 32, this.width - side - 72))).top(this.selection.at.y + 14)
+        .child(this.quoteButton(this.selection.key, t))));
 
     const scroll = div().id("scroll").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => {
