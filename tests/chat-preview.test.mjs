@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../mods/chat/preview.js',import.meta.url),'utf8');
 const hoverDiffSource=readFileSync(new URL('../mods/chat/hover-diff.js',import.meta.url),'utf8');
-const {fileLink,previewKey,previewPane,previewLayout}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const {fileLink,inBrowser,previewKey,previewPane,previewLayout}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 const {sidebarVisible}=await import('data:text/javascript;base64,'+Buffer.from(hoverDiffSource).toString('base64'));
 test('file links resolve relative to the owning terminal directory and retain line references',()=>{
  assert.deepEqual(fileLink('docs/plan.md#L12-L20','/repo'),{file:'/repo/docs/plan.md',line:12});
@@ -55,15 +55,15 @@ test('opening an existing sidebar preserves its saved pixel or proportional widt
 });
 
 function previewView(terminal, pane, tree) {
- const calls=[],tasks=[];let saved;
+ const calls=[],tasks=[],opened=[];let saved;
  const main=readFileSync(new URL('../mods/chat/main.js',import.meta.url),'utf8').replace(/^import[\s\S]*?;\n/gm,'').replace('export default class Chat','class Chat');
- const Chat=runInNewContext(main+'\nChat',{View:class{},appWindow:()=>({platform:'macos'}),fileLink,previewKey,previewLayout,sidebarVisible,
+ const Chat=runInNewContext(main+'\nChat',{View:class{},appWindow:()=>({platform:'macos'}),fileLink,inBrowser,openInBrowser:file=>opened.push(file),previewKey,previewLayout,sidebarVisible,
   machineOf:address=>address?.includes('/')?address.split('/')[0]:null,
   shared:()=>({}),setShared:(_key,value)=>{saved=value;},layout:()=>tree,
   herdr:async(name,args)=>{calls.push({name,args});},notify:notice=>{throw new Error(notice.body);}});
  const view=Object.assign(Object.create(Chat.prototype),{myPane:()=>pane,terminal:()=>terminal});
  const cx={open_url(){throw new Error('A machine-owned file must not open on the local desktop.');},spawn(fn){tasks.push(fn(cx));}};
- return {view,cx,calls,tasks,saved:()=>saved};
+ return {view,cx,calls,tasks,opened,saved:()=>saved};
 }
 test('offline terminals open files using their verified pane machine and last known folder',async()=>{
  const pane={tab:'alias/tab',pane:'alias/pane',terminal:'alias/t1',cwd:'/remote/repo'};
@@ -81,6 +81,18 @@ test('closing and reopening a preview never resets a user chosen sidebar width',
  const s=previewView({address:'t1',cwd:'/repo'},pane,{id:'panel',hidden:true,size:{px:700},children:[{id:'chat-preview'}]});
  s.view.openFilePreview('/repo/a.md',s.cx);await Promise.all(s.tasks);
  assert.deepEqual(s.calls.map(call=>call.name),['layout.select','layout.show']);
+});
+test('a web page opens in the browser, and as source when it is a recorded change or on another machine',async()=>{
+ const tree={id:'panel',children:[{id:'chat-preview'}]},local={tab:'tab',pane:'pane',terminal:'t1',cwd:'/repo'};
+ const page=previewView(null,local,tree);
+ page.view.openFilePreview('docs/a%20b.html#top',page.cx);await Promise.all(page.tasks);
+ assert.deepEqual(page.opened,['/repo/docs/a b.html']);assert.equal(page.saved(),undefined);assert.deepEqual(page.calls,[]);
+ const edit=previewView(null,local,tree);
+ edit.view.openFilePreview('/repo/a.html',edit.cx,{path:'/repo/a.html',diff:'+a'});await Promise.all(edit.tasks);
+ assert.deepEqual(edit.opened,[]);assert.equal(edit.saved()[previewKey(local)].mode,'diff');
+ const pane={tab:'alias/tab',pane:'alias/pane',terminal:'alias/t1',cwd:'/repo'},remote=previewView(null,pane,tree);
+ remote.view.openFilePreview('/repo/a.html',remote.cx);await Promise.all(remote.tasks);
+ assert.deepEqual(remote.opened,[]);assert.equal(remote.saved()[previewKey(pane)].mode,'source');
 });
 test('View changes opens the entire recorded change set and resolves every file on its owner machine',async()=>{
  const pane={tab:'alias/tab',pane:'alias/pane',terminal:'alias/t1',cwd:'/remote/repo'};

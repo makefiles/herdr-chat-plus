@@ -27,7 +27,7 @@ import { PROJECT_PATHS, FOLDER_PATHS, splitMention, pathList, matchPaths, matchF
 import { parsePrompt, choose, toggleChoice, menuAtBottom } from "./prompt.js";
 import { builtinCommands, loadCommands, matchCommands } from "./commands.js";
 import { askSide, sessionOf, control, listSessions, listAgySessions, askCodexSide, codexCalls } from "./sdk.js";
-import { copyText, pasteImage, pickFiles, imageSize } from "./platform.js";
+import { copyText, openInBrowser, pasteImage, pickFiles, imageSize } from "./platform.js";
 import { live, liveSnapshot } from "./stream.js";
 import { CodexHandoff } from "./handoff.js";
 import { HandoffTracer } from "./trace.js";
@@ -35,7 +35,7 @@ import { withPending } from "./timeline.js";
 import { renderTable } from "./table-view.js";
 import { splitMarkdownTables } from "./table.js";
 import { sidebarVisible, hoverGeometry } from "./hover-diff.js";
-import { fileLink, previewKey, previewLayout } from "./preview.js";
+import { fileLink, inBrowser, previewKey, previewLayout } from "./preview.js";
 import { fileNames, linkFiles, keepTildes, keepBreaks, FIND_FILES } from "./links.js";
 import { imageWindow } from "./image-size.js";
 import { diffLines, diffGroups } from "./diff.js";
@@ -3200,6 +3200,8 @@ export default class Chat extends View {
     const key = previewKey(pane);
     const target = fileLink(url, term?.foreground?.cwd ?? term?.cwd ?? pane?.cwd, Boolean(change));
     if (!target || !key) { if (!change) cx.open_url(url); return; }
+    // The browser here can't reach a file on another machine: that one stays in the sidebar.
+    if (!change && !machineOf(pane.terminal) && inBrowser(target.file)) { cx.spawn(() => openInBrowser(target.file)); return; }
     const pages = shared("chat.preview") ?? {};
     setShared("chat.preview", {...pages, [key]: {...target, on: machineOf(pane.terminal), change,
       changes: changes?.map(file => ({...file, file: fileLink(file.path, term?.foreground?.cwd ?? term?.cwd ?? pane?.cwd, true)?.file ?? file.path})) ?? null,

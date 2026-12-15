@@ -1,7 +1,7 @@
 // What the chat needs from the desktop it runs on, for macOS and Linux:
 // the clipboard, the file picker, opening a file, and an image's size.
 // Each tries the macOS tool first, then the Linux ones (Wayland, then X11).
-import { exec } from "herdr";
+import { exec, notify } from "herdr";
 
 const sh = (script, ...args) => exec("sh", ["-c", script, "sh", ...args]);
 
@@ -72,9 +72,18 @@ APPLESCRIPT
   return r.code === 3 ? "missing" : r.code === 0;
 }
 
-// Opens a file in the desktop's default app (an image in Preview, say).
-export function openFile(path) {
-  return sh(`if command -v open >/dev/null 2>&1 && [ "$(uname)" = Darwin ]; then open "$1"; else xdg-open "$1" >/dev/null 2>&1 & fi`, path);
+// Opens a file in the web browser; on macOS, in the default app for its type.
+// xdg-open alone would hand a PDF to the desktop's document viewer. It may wait
+// for the browser to close, so a failure is one it reports within a second.
+export async function openInBrowser(path) {
+  const r = await sh(`
+    if [ "$(uname)" = Darwin ]; then open "$1"; exit; fi
+    app=$(xdg-mime query default x-scheme-handler/https 2>/dev/null)
+    [ -n "$app" ] && gtk-launch "$app" "$1" >/dev/null 2>&1 && exit
+    command -v xdg-open >/dev/null || exit 1
+    xdg-open "$1" >/dev/null 2>&1 & p=$!
+    sleep 1; kill -0 $p 2>/dev/null || wait $p`, path);
+  if (r.code) notify({ title: "Couldn’t open the browser", body: path, level: "error" });
 }
 
 // The system's file picker, several files at once: their paths, [] when

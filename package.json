@@ -59,6 +59,12 @@
         ]
       },
       {
+        "source": "mods/chat/platform.js",
+        "copies": [
+          "mods/chat-preview/platform.js"
+        ]
+      },
+      {
         "source": "mods/chat/diff.js",
         "copies": [
           "mods/chat-preview/diff.js"

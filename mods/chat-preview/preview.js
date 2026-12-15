@@ -38,6 +38,8 @@ export function fileLink(url, cwd, literal = false) {
   }
   return {file:path,line};
 }
+// Files the sidebar can't draw (the app has no web view) and a browser can.
+export const inBrowser = file => /\.(?:html?|xhtml|mhtml?|pdf|svg|mp4|webm|mp3|wav|ogg|m4a)$/i.test(file??'');
 export function previewLayout(tree) {
   const next=JSON.parse(JSON.stringify(tree));
   const find=(node,id)=>node?.id===id?node:(node?.children??[]).map(child=>find(child,id)).find(Boolean);

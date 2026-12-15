@@ -3,7 +3,8 @@ import {h_flex,v_flex,Editor,EditorState,TextView} from "gpui-base";
 import {shared,setShared,theme,settings,spaces,panes,focused,layout,readTextFile,run,openOverlay} from "herdr";
 import {isImageFile,loadPreviewImage} from "./image-preview.js";
 import {imageWindow} from "./image-size.js";
-import {previewPane,previewKey,fileLink} from "./preview.js";
+import {previewPane,previewKey,fileLink,inBrowser} from "./preview.js";
+import {openInBrowser} from "./platform.js";
 import {splitMarkdownTables} from "./table.js";
 import {renderTable} from "./table-view.js";
 import {collectionPosition,FILE_HEADER} from "./collection.js";
@@ -83,6 +84,7 @@ export default class Preview extends View {
    this.diffJump=null;
    cx.notify();
   };
+  const rendered=file=>/\.(md|markdown|mdown)$/i.test(file.path);
   const header=(file,index,sticky=false)=>h_flex().h(FILE_HEADER).flex_none().w_full().px(12).gap(8).items_center().bg(t.background).border_b(1).border_color(t.border)
    .cursor_pointer().on_click((_event,cx)=>toggleFile(file,index,cx))
    .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().tooltip(file.path)
@@ -90,7 +92,7 @@ export default class Preview extends View {
     .child(`${this.diffCollapsed.has(file.path)?'▸':'▾'} ${file.path.split(/[\\/]/).at(-1)}`))
    .when(file.added!=null,el=>el.child(div().text_size(12).text_color(t.ansi2).child(`+${file.added}`)))
    .when(file.removed!=null,el=>el.child(div().text_size(12).text_color(t.ansi1).child(`−${file.removed}`)))
-   .child(button(`collection-file-${sticky?'sticky':index}`,"File",(_event,cx)=>{cx.stop_propagation();this.update(key,{file:file.file??file.path,change:file,mode:"source"});}));
+   .child(button(`collection-file-${sticky?'sticky':index}`,rendered(file)?"Preview":"File",(_event,cx)=>{cx.stop_propagation();this.update(key,{file:file.file??file.path,change:file,mode:rendered(file)?"preview":"source"});}));
   const colors={added:t.ansi2,removed:t.ansi1,hunk:t.ansi6,header:t.muted,context:t.foreground};
   const content=v_flex().absolute().left(0).right(0).top(-position.offset)
    .children(files.map((file,index)=>{
@@ -138,7 +140,8 @@ export default class Preview extends View {
  markdownPreview(request,identity,key,t) {
   const raw=(id,text)=>TextView.markdown(id,text).selectable(true).text_size(14).line_height("22px")
    .on_link_click((url,cx)=>{const linked=fileLink(url,request.file.replace(/[\\/][^\\/]*$/,''));
-    if(linked)this.update(key,{...linked,change:null,changes:null,mode:/\.(md|markdown|mdown)$/i.test(linked.file)?'preview':'source',revision:Date.now()});
+    if(linked&&!request.on&&inBrowser(linked.file))cx.spawn(()=>openInBrowser(linked.file));
+    else if(linked)this.update(key,{...linked,change:null,changes:null,mode:/\.(md|markdown|mdown)$/i.test(linked.file)?'preview':'source',revision:Date.now()});
     else if(!url.startsWith("#"))cx.open_url(url);
    });
   const parts=this.markdownParts??[{md:this.text}];
@@ -172,7 +175,8 @@ export default class Preview extends View {
      .when(markdown,row=>row.child(button("preview-mode-md","Preview",()=>this.update(key,{mode:"preview"}),mode==='preview')))
      .when(!pictureFile,row=>row.child(button("preview-mode-source",request.change?'File':'Source',()=>this.update(key,{mode:"source"}),mode==='source')))
      .when(pictureFile,row=>row.child(div().px(8).py(5).text_size(12).text_color(t.muted).child("Image")))
-     .child(div().flex_1()))
+     .child(div().flex_1())
+     .when(!request.on&&inBrowser(request.file),row=>row.child(button("preview-browser","Open in browser",(_event,cx)=>cx.spawn(()=>openInBrowser(request.file))))))
     .when(mode==='diff'&&Boolean(request.change),row=>row.child(this.diff(request,t)))
     .when(mode!=='diff',row=>row
      .when(Boolean(this.error),body=>body.child(div().p(16).text_size(12).text_color(t.blocked).child(this.error)))
