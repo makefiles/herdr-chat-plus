@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 const load=async name=>import('data:text/javascript;base64,'+Buffer.from(readFileSync(new URL(`../mods/chat/${name}.js`,import.meta.url),'utf8')).toString('base64'));
 const {railTicks,railCurrent,railLabel,isAsk,olderCount}=await load('rail');
+const {inserted,isLongPaste,lineCount}=await load('paste');
 
 test('the rail has a line for each request from four on, and shares lines when they do not fit',()=>{
  assert.deepEqual(railTicks(3,500).ticks,[]);
@@ -37,4 +38,20 @@ test('a line shows the start of its request on one line',()=>{
  assert.equal(railLabel('Fix\n  the parser',3),'3. Fix the parser');
  assert.equal(railLabel('x'.repeat(200),1),`1. ${'x'.repeat(119)}…`);
  assert.equal(railLabel('x'.repeat(118)+'😀yz',2),`2. ${'x'.repeat(118)}😀…`);
+});
+test('a change that puts in a long piece is a long paste',()=>{
+ assert.deepEqual(inserted('ab','aXYb',3),{at:1,text:'XY'});
+ assert.deepEqual(inserted('a selected b','a X b',3),{at:2,text:'X'});
+ assert.equal(inserted('abc','ab',2),null);
+ // The cursor ends the paste: "abX" pasted before "ab", or after it.
+ assert.deepEqual(inserted('ab','abXab',3),{at:0,text:'abX'});
+ assert.deepEqual(inserted('ab','ababX',5),{at:2,text:'abX'});
+ // Over a selection starting like the paste, the shared start stays in the text.
+ assert.deepEqual(inserted('a OLD b','a OX b',4),{at:3,text:'X'});
+ // An emoji is never cut in two.
+ assert.deepEqual(inserted('😀','😁x',3),{at:0,text:'😁x'});
+ assert.deepEqual(inserted('a😀','a😁😀',3),{at:1,text:'😁'});
+ assert.equal(isLongPaste('x'.repeat(1499)),false);assert.equal(isLongPaste('x'.repeat(1500)),true);
+ assert.equal(isLongPaste('a\n'.repeat(25)),true);assert.equal(isLongPaste('a\n'.repeat(24)),false);
+ assert.equal(lineCount('a\nb\n'),2);assert.equal(lineCount('a\nb'),2);
 });

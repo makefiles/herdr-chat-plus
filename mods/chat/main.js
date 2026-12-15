@@ -46,6 +46,7 @@ import { ChatAttention } from "./attention.js";
 import { IdentifyFeedback, identifyKey } from "./identify.js";
 import { Outbox, outboxScope } from "./outbox.js";
 import { railTicks, railCurrent, railLabel, isAsk, olderCount } from "./rail.js";
+import { isLongPaste, inserted, lineCount } from "./paste.js";
 import { herdr, chatTab, away, hide, show, switchView } from "./backstage.js";
 
 const ASK_FIRST = "Answer the question above first.";
@@ -338,6 +339,8 @@ export default class Chat extends View {
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     this.input.on("change", (_e, cx) => {
       if (!this.settingHistory) this.historyIdx = null;
+      if (!this.settingHistory && !this.writing) this.takeLongPaste(cx);
+      this.typed = this.input.value();
       this.emojifyInput();
       this.updateEmoji(cx);
       this.updateMention(cx);
@@ -878,8 +881,7 @@ export default class Chat extends View {
           .child(con
             ? btn("play", this.ran === id ? "check" : "play", this.ran === id ? `Sent to ${conName}` : `Run in ${conName} (${con.terminal})`, (_e, cx) => this.runInConsole(con, p.code, id, cx))
             : btn("play", "play", "Put in the message box", (_e, cx) => {
-              this.input.set_value("");
-              this.input.replace(p.code);
+              this.own(() => { this.input.set_value(""); this.input.replace(p.code); });
               this.input.focus();
               cx.notify();
             })));
@@ -1215,7 +1217,7 @@ export default class Chat extends View {
             if (this.historyIdx == null) { this.historyDraft = val; this.historyIdx = hist.length - 1; }
             else if (this.historyIdx > 0) this.historyIdx--;
             this.settingHistory = true;
-            this.input.set_value(hist[this.historyIdx]);
+            this.own(() => this.input.set_value(hist[this.historyIdx]));
             this.settingHistory = false;
             cx.stop_propagation();
             return cx.notify();
@@ -1224,10 +1226,10 @@ export default class Chat extends View {
             this.settingHistory = true;
             if (this.historyIdx + 1 < hist.length) {
               this.historyIdx++;
-              this.input.set_value(hist[this.historyIdx]);
+              this.own(() => this.input.set_value(hist[this.historyIdx]));
             } else {
               this.historyIdx = null;
-              this.input.set_value(this.historyDraft ?? "");
+              this.own(() => this.input.set_value(this.historyDraft ?? ""));
             }
             this.settingHistory = false;
             cx.stop_propagation();
@@ -1489,7 +1491,7 @@ export default class Chat extends View {
           if (!e.sections[0].rows.length) e.note = "No MCP servers.";
           e.buttons.push(["Open in terminal", say("/mcp")]);
         } else if (what === "skills") {
-          const pick = (text) => (_e, cx) => { this.input.set_value(""); this.input.replace(text); this.input.focus(); cx.notify(); };
+          const pick = (text) => (_e, cx) => { this.own(() => { this.input.set_value(""); this.input.replace(text); }); this.input.focus(); cx.notify(); };
           if (kind === "codex") {
             const list = ((await codexCalls(folder, [["skills/list", {}]], on))[0]?.data ?? []).flatMap((x) => x.skills ?? []);
             e.sections = [{ rows: list.map((k) => ({ label: k.interface?.displayName ?? k.name, detail: k.interface?.shortDescription ?? k.description, run: pick(`$${k.name} `) })) }];
@@ -1886,7 +1888,7 @@ export default class Chat extends View {
       const saved = (this.drafts ?? {})[nextId];
       if (this.input) {
         this.settingHistory = true;
-        this.input.set_value(saved?.text ?? "");
+        this.own(() => this.input.set_value(saved?.text ?? ""));
         this.settingHistory = false;
       }
       this.attach = saved?.attach ? [...saved.attach] : [];
@@ -2849,7 +2851,7 @@ export default class Chat extends View {
     this.pending = this.pending.filter((x) => !this.inQueue(x));
     if (this.t) this.t.queue = [];
     const draft = this.input.value().trim();
-    this.input.set_value([...taken, draft].filter(Boolean).join("\n"));
+    this.own(() => this.input.set_value([...taken, draft].filter(Boolean).join("\n")));
     this.input.focus();
   }
 
@@ -3021,6 +3023,19 @@ export default class Chat extends View {
       return cx.notify();
     }
     if (cmd?.action && this.hostCommand(cmd, text.replace(/^\/\S+\s*/, ""), cx)) return cx.notify();
+    if (this.attach.some((a) => a.failed)) {
+      this.error = "A pasted text could not be saved. Use Paste as text, or remove it.";
+      return cx.notify();
+    }
+    // A long paste still being saved: send once it is, unless the message changed meanwhile.
+    const saving = this.attach.filter((a) => a.saving).map((a) => a.saving);
+    if (saving.length) {
+      const term = this.terminalId, typed = this.input.value(), attach = this.attach.slice();
+      const same = () => this.terminalId === term && this.input.value() === typed
+        && this.attach.length === attach.length && this.attach.every((a, i) => a === attach[i]);
+      cx.spawn(async (cx) => { await Promise.all(saving); if (same()) this.send(cx); });
+      return;
+    }
     const files = this.attach.map((a) => a.path);
     if (this.dialog) return this.startChat(text, files, cx);
     if (this.idleAsk) { this.error = ASK_FIRST; return cx.notify(); }
@@ -3074,7 +3089,7 @@ export default class Chat extends View {
       } catch (error) {
         this.error = error?.message ?? "send failed";
         // Give the text back, unless something new is being written.
-        if (!this.input.value() && !this.attach.length) { this.input.replace(text); this.attach = attachments; }
+        if (!this.input.value() && !this.attach.length) { this.own(() => this.input.replace(text)); this.attach = attachments; }
         if (directPending) {
           this.pending = this.pending.filter((p) => p !== directPending);
           if (!this.pending.length) this.codexHandoff?.cancelUserSend();
@@ -3307,6 +3322,47 @@ export default class Chat extends View {
     });
   }
 
+  // Text the chat itself puts in the message box is never taken for a paste.
+  // The box reports the change during the write or after it.
+  own(write) {
+    this.writing = true;
+    try { write(); } finally { this.writing = false; this.typed = this.input.value(); }
+  }
+
+  // A long paste leaves the message box and goes as a text file, as in Ovis.
+  // The box gets no paste event with text, so a change that puts in a long
+  // piece at once is one.
+  // A selection it replaced stays replaced, as with any paste.
+  takeLongPaste(cx) {
+    const after = this.input.value(), got = inserted(this.typed ?? "", after, this.input.selected_range().start);
+    if (!got || !isLongPaste(got.text)) return;
+    this.own(() => {
+      this.input.set_value(after.slice(0, got.at) + after.slice(got.at + got.text.length));
+      this.input.set_selected_range({ start: got.at, end: got.at });
+    });
+    const lines = lineCount(got.text), dir = `${appHome()}/${CACHE}/files`;
+    const attachment = { path: `${dir}/${Date.now()}-pasted.txt`, name: `Pasted text · ${lines} line${lines === 1 ? "" : "s"}`, pasted: got.text };
+    this.attach.push(attachment);
+    // Sending waits for the file. One that can't be written is never sent;
+    // its text is still there for Paste as text.
+    attachment.saving = (async () => {
+      await fs.mkdir(dir, { recursive: true }).catch(() => {});
+      await fs.writeFile(attachment.path, got.text);
+    })().then(() => { attachment.saving = null; }, () => {
+      attachment.saving = null;
+      attachment.failed = true;
+      attachment.name += " · not saved";
+      cx.notify();
+    });
+  }
+
+  pasteAsText(attachment, cx) {
+    this.attach = this.attach.filter((file) => file !== attachment);
+    this.own(() => this.input.replace(attachment.pasted));
+    this.input.focus();
+    cx.notify();
+  }
+
   // A pasted screenshot: save the clipboard image and attach it.
   pasteImage(cx) {
     cx.spawn(async (cx) => {
@@ -3441,7 +3497,10 @@ export default class Chat extends View {
   attachmentPreview(attachment, index, t) {
     return div().relative()
       .child(attachment.image ? this.img(attachment.image.ref, t, 144, 108)
-        : div().px(10).py(8).rounded(8).bg(t.raised).text_size(11.5).child(attachment.name))
+        : v_flex().gap(4).px(10).py(8).rounded(8).bg(t.raised).text_size(11.5).child(attachment.name)
+          .when(Boolean(attachment.pasted), (el) => el.child(div().id(`as-text-${index}`).cursor_pointer().text_color(t.accent).hover((s) => s.opacity(0.8))
+            .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .on_click((_event, cx) => { cx.stop_propagation(); this.pasteAsText(attachment, cx); }).child("Paste as text"))))
       .child(div().id(`rm-${index}`).absolute().top(-6).right(-6).size(18).rounded_full().flex().items_center().justify_center()
         .bg(t.foreground).text_color(t.background).text_size(11).cursor_pointer().hover(style => style.opacity(0.8))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -3480,7 +3539,7 @@ export default class Chat extends View {
           .child(this.markdown(e.key, this.withFileLinks(e, keepBreaks(emojify(e.text)))))))
         .child(h_flex().h(24).gap(4).when(on, (el) => el
           .child(this.tinyButton(`copyu-${e.key}`, this.copied === `u-${e.key}` ? "check" : "copy", "Copy", (_e, cx) => this.copyOut(e.text, `u-${e.key}`, cx), t))
-          .child(this.tinyButton(`edit-${e.key}`, "edit", "Edit and send again", (_e, cx) => { this.input.set_value(""); this.input.replace(e.text); this.input.focus(); cx.notify(); }, t))));
+          .child(this.tinyButton(`edit-${e.key}`, "edit", "Edit and send again", (_e, cx) => { this.own(() => { this.input.set_value(""); this.input.replace(e.text); }); this.input.focus(); cx.notify(); }, t))));
     }
     if (e.kind === "assistant") {
       // On hover, Copy for the whole reply, in a row under it that's always there.

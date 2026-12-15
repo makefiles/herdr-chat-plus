@@ -14,7 +14,7 @@ const pump=method('pumpOutbox','failedSendsView');
 const make=()=>{
  const tasks=[],calls=[];const context={scope:'t1:42:sid',status:'working',turn:1};
  const chat={outbox:new Outbox(),pending:[],term:'t1',queueContext:()=>context,
-  saveOutbox(){},userCount:()=>0,deliver:async(...args)=>{calls.push(args);return true;}};
+  saveOutbox(){},own:write=>write(),userCount:()=>0,deliver:async(...args)=>{calls.push(args);return true;}};
  const cx={notify(){},spawn(fn){tasks.push(()=>fn(cx));}};
  return {chat,context,cx,tasks,calls};
 };
