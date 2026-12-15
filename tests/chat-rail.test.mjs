@@ -55,3 +55,12 @@ test('a change that puts in a long piece is a long paste',()=>{
  assert.equal(isLongPaste('a\n'.repeat(25)),true);assert.equal(isLongPaste('a\n'.repeat(24)),false);
  assert.equal(lineCount('a\nb\n'),2);assert.equal(lineCount('a\nb'),2);
 });
+const {sizedSvg,mermaidConfig,isMermaid}=await load('mermaid');
+test('a Mermaid picture gets a pixel size from its viewBox, and Mermaid settings for the look',()=>{
+ const out=sizedSvg('<svg id="m" width="100%" style="max-width: 421px;" viewBox="4 4 420.5 685.1" role="x"><g/></svg>');
+ assert.deepEqual([out.w,out.h],[421,686]);
+ assert.equal(out.svg,'<svg width="421" height="686" id="m" viewBox="4 4 420.5 685.1" role="x"><g/></svg>');
+ assert.equal(sizedSvg('<svg width="10"><g/></svg>'),null);assert.equal(sizedSvg('error'),null);
+ assert.equal(JSON.parse(mermaidConfig(true)).theme,'dark');assert.equal(JSON.parse(mermaidConfig(false)).theme,'default');
+ assert.equal(isMermaid('Mermaid'),true);assert.equal(isMermaid('js'),false);
+});

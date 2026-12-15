@@ -33,6 +33,7 @@ function makeChatClass(overrides = {}) {
   const Chat = runInNewContext(`${mainSource}\nChat`, {
     View: class {},
     appWindow: () => ({ platform: "macos" }),
+    settings: () => ({}),
     Outbox,
     outboxScope,
     emojify,
@@ -377,7 +378,7 @@ test("after the agent quits, its conversation stays until another agent starts i
   Object.defineProperty(chat, "term", { value: "t1" });
   const none = () => {};
   Object.assign(chat, { presentation: true, locating: true, ticks: 0, terminal: () => term, myPane: () => null, chatVisible: () => true, pumpOutbox: none,
-    attention: { update: () => null }, loadCmds: none, loadUsageLimits: none, catalogs: {}, t: null });
+    attention: { update: () => null }, cacheShown: none, loadCmds: none, loadUsageLimits: none, catalogs: {}, t: null });
   const check = (next) => { term = next; chat.check({ spawn: none, notify: none }); return Boolean(chat.quit); };
   assert.equal(check({ state: "live", foreground: { pid: 10 } }), false, "an agent that has not started yet has not quit");
   assert.equal(check({ state: "live", kind: "claude", foreground: { pid: 20 } }), false);

@@ -19,7 +19,7 @@ def files():
               Path('themes/chat-catppuccin-mocha.json'), Path('themes/chat-catppuccin-latte.json')]
     for name in MODS:
         for path in sorted((ROOT / 'mods' / name).rglob('*')):
-            if path.is_file() and (path.suffix in ('.js', '.svg') or path.name in ('mod.json', 'LICENSE')):
+            if path.is_file() and (path.suffix in ('.js', '.svg', '.ttf') or path.name in ('mod.json', 'LICENSE')):
                 result.append(path.relative_to(ROOT))
     return result
 
@@ -60,6 +60,22 @@ def cli():
                   '/Applications/Herdr.app/Contents/MacOS/Herdr']
     return next((path for path in candidates if path and Path(path).is_file()), None)
 
+# merman-cli draws Mermaid diagrams in replies. Chat finds it where these do.
+MERMAN = '0.12.4'
+
+def merman():
+    candidates = [shutil.which('merman-cli'), str(Path.home()/'.cargo/bin/merman-cli'), str(Path.home()/'.local/bin/merman-cli')]
+    return next((path for path in candidates if path and os.access(path, os.X_OK)), None)
+
+def diagram_note():
+    found = merman()
+    if found:
+        print('Mermaid diagrams: merman-cli found at', found)
+        return
+    print('Mermaid diagrams show as code until merman-cli is installed (optional). Install it with:')
+    print(f"  curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Latias94/merman/releases/download/v{MERMAN}/merman-cli-installer.sh | sh -s -- --no-modify-path")
+    print(f'  On Linux with glibc older than 2.38, build it instead: cargo install merman-cli --version {MERMAN} --locked')
+
 def run(command, home, check=True):
     return subprocess.run(command, env={**os.environ, 'HERDR_APP_HOME': str(home)}, check=check)
 
@@ -83,6 +99,7 @@ def main():
         if not mismatches:
             print('All Herdr Chat Plus layout/mod files match this checkout.')
         run([binary, 'status'], home, check=False)
+        diagram_note()
         return 1 if mismatches else 0
     if not (args.install or args.update):
         print('Would install/update', len(files()), 'files in', home)
@@ -126,6 +143,7 @@ def main():
     print('Backup:', backup)
     print('Updated. Supported Claude/Codex terminals now show Chat / TUI, even before a chat exists.')
     print('Only layout/mod files and a non-conflicting shortcut were installed. Existing sessions and Chat bindings were not changed.')
+    diagram_note()
     return 0
 
 if __name__ == '__main__':

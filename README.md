@@ -34,17 +34,36 @@ The card reads the list each agent keeps with its own tool, and stays hidden whi
 
 Claude Code and Codex seldom use the tool on their own. A line in `CLAUDE.md` or `AGENTS.md` that asks for it by name helps. For Codex, ask for every step and status as plain strings: the card reads the call and never runs its script.
 
+### Mermaid diagrams
+
+A `` ```mermaid `` block in a reply shows as a picture, with **Code** to see its source. The picture comes from [merman](https://github.com/Latias94/merman), a Mermaid renderer that needs no browser, in Mermaid's own light or dark theme and its Recursive font. Install `merman-cli` as in step 3 below. Without it, or when a diagram has an error, the block stays as code.
+
 ## Install and update
 
 Requirements: Herdr App, Python 3.9+, and Claude Code, Codex, or Antigravity (Agy) on the machine running the agent. Development checks currently use **Herdr App 0.1.15 on macOS**. This is a development snapshot, not a validated cross-platform release.
 
 Project repository: [AIPIXZ/herdr-chat-plus](https://github.com/AIPIXZ/herdr-chat-plus).
 
-```sh
-git clone https://github.com/AIPIXZ/herdr-chat-plus.git
-cd herdr-chat-plus
-python3 scripts/install.py --install
-```
+Install in these steps, in order. An agent given this repository's address can follow them as written.
+
+1. Install Herdr App and start it once. The installer stops if it cannot find it.
+2. Install the layout and mods:
+
+   ```sh
+   git clone https://github.com/AIPIXZ/herdr-chat-plus.git
+   cd herdr-chat-plus
+   python3 scripts/install.py --install
+   ```
+
+   If Chat is already installed, `--install` stops; update with `python3 scripts/deploy-mods.py --apply` instead.
+3. For Mermaid diagrams, install `merman-cli` 0.12.4, the version Chat is tested with. On macOS, and on Linux with glibc 2.38 or newer:
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Latias94/merman/releases/download/v0.12.4/merman-cli-installer.sh | sh -s -- --no-modify-path
+   ```
+
+   The installer checks the download's SHA-256 and, with that option, leaves your shell profile alone. On older Linux, build it with Rust 1.95 or newer: `cargo install merman-cli --version 0.12.4 --locked`. Chat looks for `merman-cli` on `PATH`, then in `~/.cargo/bin` (where both commands put it) and `~/.local/bin`. `install.py` ends by saying whether it found one.
+4. Ask the person before the rest, which changes their own settings: the task list setting of each agent (see [The agent's task list](#the-agents-task-list)) and routes to other machines (**Settings → Machines**).
 
 For a checkout already on this machine:
 
@@ -82,4 +101,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for module ownership and shared-code rule
 
 ## Attribution
 
-Original Herdr Chat by naruse, under [MIT](LICENSE). Catppuccin palettes retain their [MIT notice](docs/CATPPUCCIN-LICENSE). Earlier screenshots and documentation are preserved in the [historical README archive](docs/upstream-original.md), rather than presented as the current UI. Changes in this development version are listed in [CHANGELOG.md](CHANGELOG.md).
+Original Herdr Chat by naruse, under [MIT](LICENSE). Catppuccin palettes retain their [MIT notice](docs/CATPPUCCIN-LICENSE). The Recursive font for diagrams is under the [SIL Open Font License](mods/chat/fonts/LICENSE). Earlier screenshots and documentation are preserved in the [historical README archive](docs/upstream-original.md), rather than presented as the current UI. Changes in this development version are listed in [CHANGELOG.md](CHANGELOG.md).

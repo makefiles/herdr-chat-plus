@@ -47,6 +47,7 @@ import { IdentifyFeedback, identifyKey } from "./identify.js";
 import { Outbox, outboxScope } from "./outbox.js";
 import { railTicks, railCurrent, railLabel, isAsk, olderCount } from "./rail.js";
 import { isLongPaste, inserted, lineCount } from "./paste.js";
+import { FIND_MERMAN, mermaidConfig, mermaidArgs, isMermaid, sizedSvg } from "./mermaid.js";
 import { herdr, chatTab, away, hide, show, switchView } from "./backstage.js";
 
 const ASK_FIRST = "Answer the question above first.";
@@ -355,7 +356,7 @@ export default class Chat extends View {
       this.submitCustomPrompt(value, cx);
     });
     this.search = InputState.new({ placeholder: "Search this conversation" });
-    this.search.on("change", (_e, cx) => { this.off = 0; cx.notify(); });
+    this.search.on("change", (_e, cx) => { this.off = 0; this.cacheShown(cx); cx.notify(); });
     this.sideInput = TextareaState.new({ placeholder: "Ask about this conversation…" });
     this.sideInput.set_auto_grow(1, 6);
     this.sideInput.on("submit", (e, cx) => {
@@ -867,6 +868,8 @@ export default class Chat extends View {
       if (p.table) return this.markdownTable(`${e.key}-${n}`, p.table, t, e);
       const id = `${e.key}-${n}`;
       const done = this.copied === id;
+      const pic = isMermaid(p.lang) ? [this.mermaidRef(p.code), this.mermaidRef(p.code, !settings().dark)].find((ref) => typeof this.images[ref] === "object") : null;
+      const asCode = !pic || this.open.has(`code-${id}`);
       const con = SHELL_LANGS.has(p.lang.toLowerCase()) ? this.shellPane() : null;
       const conName = con && ((con.program?.shell && con.program.name) || con.title || con.terminal);
       const btn = (name, icon, tip, action) => div().id(`${name}-${id}`).size(26).flex().items_center().justify_center().rounded(6)
@@ -874,18 +877,24 @@ export default class Chat extends View {
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action)
         .child(svg(`mods/chat/icons/${icon}.svg`).size(13));
+      const toggle = (_e, cx) => { this.open.has(`code-${id}`) ? this.open.delete(`code-${id}`) : this.open.add(`code-${id}`); cx.notify(); };
       return div().w_full().relative()
-        .child(this.markdown(id, `${p.fence}\n${p.code}\n${p.fence}`))
+        .child(asCode ? this.markdown(id, `${p.fence}\n${p.code}\n${p.fence}`)
+          : h_flex().w_full().justify_center().px(12).pt(36).pb(12).rounded(8).border_1().border_color(t.border)
+            .child(this.img(pic, t, Math.max(240, Math.min(900, this.width - 160)), 640)))
         .child(h_flex().absolute().top(5).right(6).gap(4).items_center().px(6).py(2).rounded(6).bg(t.popover).border(0.5).border_color(t.border)
           .when(Boolean(p.lang), (el) => el.child(div().pr(4).text_size(11).text_color(t.dim).child(p.lang)))
+          .when(Boolean(pic), (el) => el.child(div().id(`view-${id}`).h(26).px(8).flex().items_center().rounded(6).cursor_pointer()
+            .bg(t.background).border_1().border_color(t.border).text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(toggle).child(asCode ? "Diagram" : "Code")))
           .child(btn("copy", done ? "check" : "copy", done ? "Copied" : "Copy", (_e, cx) => this.copyOut(p.code, id, cx)))
-          .child(con
+          .when(asCode, (el) => el.child(con
             ? btn("play", this.ran === id ? "check" : "play", this.ran === id ? `Sent to ${conName}` : `Run in ${conName} (${con.terminal})`, (_e, cx) => this.runInConsole(con, p.code, id, cx))
             : btn("play", "play", "Put in the message box", (_e, cx) => {
               this.own(() => { this.input.set_value(""); this.input.replace(p.code); });
               this.input.focus();
               cx.notify();
-            })));
+            }))));
     }));
   }
 
@@ -1999,6 +2008,9 @@ export default class Chat extends View {
       return;
     }
     this.attention ??= new ChatAttention();
+    // Diagrams are drawn per light or dark look: draw the new look's.
+    const dark = Boolean(settings().dark);
+    if (this.look !== dark) { this.look = dark; this.cacheShown(cx); }
     const identitySource = `${this.term}:${term?.foreground?.pid ?? term?.pid}`;
     this.noteQuit(term);
     if (this.sourceAddress !== identitySource) {
@@ -2976,7 +2988,46 @@ export default class Chat extends View {
     this.findFiles(ents.slice(start), cx);
     for (const e of ents.slice(start)) {
       for (const img of [...(e.images ?? []), ...(e.items ?? []).flatMap((i) => i.images)]) this.cache(img, cx);
+      if (e.kind === "assistant" && /mermaid/i.test(e.text ?? "")) {
+        for (const part of splitCode(e.text)) if (isMermaid(part.lang)) this.drawMermaid(part.code, cx);
+      }
     }
+  }
+
+  mermaidRef(code, dark = Boolean(settings().dark)) {
+    return `mermaid-${hash(code)}-${dark ? "dark" : "light"}`;
+  }
+
+  // A Mermaid diagram drawn once per look into the image cache, on this
+  // computer whichever machine the agent is on. Without merman-cli the reply
+  // keeps showing the code.
+  drawMermaid(code, cx) {
+    const dark = Boolean(settings().dark), ref = this.mermaidRef(code, dark);
+    if (this.images[ref]) return;
+    this.images[ref] = "pending";
+    this.merman ??= exec("sh", ["-c", FIND_MERMAN]).then((r) => r.stdout.trim().split("\n")[0] || null, () => null);
+    cx.spawn(async (cx) => {
+      try {
+        const tool = await this.merman;
+        if (!tool) throw new Error("merman-cli is not installed");
+        const dir = `${appHome()}/${CACHE}/mermaid`, look = dark ? "dark" : "light";
+        // Each look's settings are written once: diagrams drawn at the same time read them.
+        this.mermaidLooks ??= {};
+        this.mermaidLooks[look] ??= fs.mkdir(dir, { recursive: true }).catch(() => {})
+          .then(() => fs.writeFile(`${dir}/${look}.json`, mermaidConfig(dark)))
+          .catch((error) => { delete this.mermaidLooks[look]; throw error; });
+        await this.mermaidLooks[look];
+        await fs.writeFile(`${dir}/${ref}.mmd`, code);
+        const r = await exec(tool, mermaidArgs(`${dir}/${ref}.mmd`, `${dir}/${look}.json`, `${appHome()}/mods/chat/fonts`), { timeout: 20000 });
+        const pic = r.code === 0 ? sizedSvg(r.stdout) : null;
+        if (!pic) throw new Error(r.stderr.trim() || "no picture");
+        await fs.writeFile(`${dir}/${ref}.svg`, pic.svg);
+        this.images[ref] = { rel: `${CACHE}/mermaid/${ref}.svg`, abs: `${dir}/${ref}.svg`, w: pic.w, h: pic.h };
+      } catch {
+        this.images[ref] = "failed";
+      }
+      cx.notify();
+    });
   }
 
   // Looks up the files each message names, once, from the folder the agent is in

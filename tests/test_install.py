@@ -19,6 +19,17 @@ class InstallTests(unittest.TestCase):
              patch.object(install, 'run'), contextlib.redirect_stdout(io.StringIO()):
             return install.main()
 
+    def test_diagram_note_names_merman_or_how_to_install_it(self):
+        out=io.StringIO()
+        with patch.object(install, 'merman', return_value='/bin/merman-cli'), contextlib.redirect_stdout(out):
+            install.diagram_note()
+        self.assertIn('found at /bin/merman-cli', out.getvalue())
+        out=io.StringIO()
+        with patch.object(install, 'merman', return_value=None), contextlib.redirect_stdout(out):
+            install.diagram_note()
+        self.assertIn(f'/download/v{install.MERMAN}/merman-cli-installer.sh | sh', out.getvalue())
+        self.assertIn(f'cargo install merman-cli --version {install.MERMAN} --locked', out.getvalue())
+
     def test_dry_run_does_not_write(self):
         with tempfile.TemporaryDirectory() as tmp:
             home=Path(tmp)/'home'
