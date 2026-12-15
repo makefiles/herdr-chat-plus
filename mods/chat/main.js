@@ -47,7 +47,7 @@ import { IdentifyFeedback, identifyKey } from "./identify.js";
 import { Outbox, outboxScope } from "./outbox.js";
 import { railTicks, railCurrent, railLabel, isAsk, olderCount } from "./rail.js";
 import { isLongPaste, inserted, lineCount } from "./paste.js";
-import { FIND_MERMAN, mermaidConfig, mermaidArgs, isMermaid, sizedSvg } from "./mermaid.js";
+import { FIND_MERMAN, MERMAN_RETRY, mermaidConfig, mermaidArgs, isMermaid, sizedSvg } from "./mermaid.js";
 import { herdr, chatTab, away, hide, show, switchView } from "./backstage.js";
 
 const ASK_FIRST = "Answer the question above first.";
@@ -2011,6 +2011,7 @@ export default class Chat extends View {
     // Diagrams are drawn per light or dark look: draw the new look's.
     const dark = Boolean(settings().dark);
     if (this.look !== dark) { this.look = dark; this.cacheShown(cx); }
+    this.retryMerman(cx);
     const identitySource = `${this.term}:${term?.foreground?.pid ?? term?.pid}`;
     this.noteQuit(term);
     if (this.sourceAddress !== identitySource) {
@@ -2994,6 +2995,13 @@ export default class Chat extends View {
     }
   }
 
+  // merman-cli not found: look again a while later, drawing the diagrams shown.
+  retryMerman(cx) {
+    if (!this.mermanMissed || Date.now() - this.mermanMissed < MERMAN_RETRY) return;
+    this.merman = this.mermanMissed = null;
+    this.cacheShown(cx);
+  }
+
   mermaidRef(code, dark = Boolean(settings().dark)) {
     return `mermaid-${hash(code)}-${dark ? "dark" : "light"}`;
   }
@@ -3005,11 +3013,13 @@ export default class Chat extends View {
     const dark = Boolean(settings().dark), ref = this.mermaidRef(code, dark);
     if (this.images[ref]) return;
     this.images[ref] = "pending";
-    this.merman ??= exec("sh", ["-c", FIND_MERMAN]).then((r) => r.stdout.trim().split("\n")[0] || null, () => null);
+    const lookup = this.merman ??= exec("sh", ["-c", FIND_MERMAN]).then((r) => r.stdout.trim().split("\n")[0] || null, () => null)
+      .then((tool) => { if (!tool) this.mermanMissed = Date.now(); return tool; });
     cx.spawn(async (cx) => {
       try {
-        const tool = await this.merman;
-        if (!tool) throw new Error("merman-cli is not installed");
+        const tool = await lookup;
+        // Not found by a lookup that a retry has since replaced: ask again.
+        if (!tool) { delete this.images[ref]; if (this.merman !== lookup) this.drawMermaid(code, cx); return; }
         const dir = `${appHome()}/${CACHE}/mermaid`, look = dark ? "dark" : "light";
         // Each look's settings are written once: diagrams drawn at the same time read them.
         this.mermaidLooks ??= {};

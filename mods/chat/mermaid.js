@@ -3,6 +3,9 @@
 
 // Where merman-cli is: on PATH, or where cargo and pip put programs.
 export const FIND_MERMAN = 'command -v merman-cli || for d in "$HOME/.cargo/bin" "$HOME/.local/bin"; do [ -x "$d/merman-cli" ] && echo "$d/merman-cli" && break; done';
+// Without it, how long until it is looked for again, so a later install shows
+// diagrams without restarting Herdr.
+export const MERMAN_RETRY = 30000;
 
 // Mermaid's own theme for the chat's light or dark look.
 export const mermaidConfig = (dark) => JSON.stringify({ theme: dark ? "dark" : "default" });
