@@ -133,7 +133,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for module ownership and shared-code rule
 ## Limits
 
 - Transcript adapters cover Claude Code, Codex, and Antigravity (Agy). Other agents, including Grok, need an adapter.
-- An existing Codex terminal may need `/status` before Chat can tell which session it is. Chat never takes the newest log as a substitute.
+- A Codex terminal started outside Chat is found by the thread name Codex shows in its title, a few seconds after the first message; until then Chat shows an empty conversation. If two open conversations share that name, run `/status`. Chat never takes the newest log as a substitute.
 - The queue belongs to this Chat client and sends only while Herdr runs. Other clients keep their own.
 - File previews are read-only and refresh on request. Diff is the patch recorded in the transcript; File is what is on disk now. Source previews stop at 400,000 characters and image previews at 5 MiB; an image preview opens in the zoom window. Line references show in the path but do not move the editor cursor yet.
 - Terminal drawing, scrollback and multi-client TUI behavior belong to Herdr App and Core; this layout cannot replace their renderer.

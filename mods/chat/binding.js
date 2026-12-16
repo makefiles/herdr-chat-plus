@@ -9,7 +9,14 @@ export function bindingKey(owner, terminal) {
 export function chooseBinding(previous, result, process) {
   if (!process) return null;
   if (result?.invalidPrevious) previous = null;
+  // Several open threads show this name: only a /status pick still says which.
+  if (result?.nameShared && previous?.evidence !== "status") previous = null;
   if (result?.file) return { file: result.file, process, evidence: result.evidence };
+  // No thread name in the title (a new thread, /new). Keep only a /status pick
+  // that is still locked and can be this thread: one without a name, or any
+  // while this Codex's title has never shown a name (a title set up without one).
+  if (result?.evidence === "new") return previous?.process === process && previous.evidence === "status"
+    && result.previousLocked !== false && (result.previousUnnamed || !result.titleShowedName) ? previous : null;
   // Keep a manual selection while that primary is still among the locked threads.
   if (result?.evidence === "writer" && result.previousLocked && previous?.evidence === "status" && previous.process === process) return previous;
   if (previous?.evidence === "writer") return null;

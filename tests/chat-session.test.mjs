@@ -115,3 +115,65 @@ test('Linux writer locks identify only a unique primary without screen text',{sk
  writeFileSync(files[0],'');
  assert.equal(locked([0,1]).file,null);
 }));
+
+// Codex's default title: "<thread name> | <project>", or only "<project>" before it has a name.
+function titled(fn){fixture(({files,ids})=>{
+ const home=join(files[0],'../../..');const index=join(home,'.codex/session_index.jsonl');
+ const name=(id,thread_name)=>appendFileSync(index,JSON.stringify({id,thread_name,updated_at:'2026-12-16T00:00:00Z'})+'\n');
+ // own: this TUI holds the locks itself; otherwise another process (a daemon) does.
+ const run=(title,locks=[],{own=false,screen='',previous=null}={})=>JSON.parse(execFileSync('python3',['-c',`
+import os, pathlib, json, sys, fcntl
+locks = pathlib.Path.home()/".codex"/"thread-writer-locks"
+locks.mkdir(exist_ok=True)
+handles = []
+for ident in json.loads(sys.argv[2]):
+    handles.append((locks/(ident+".lock")).open("w"))
+    fcntl.flock(handles[-1], fcntl.LOCK_EX)
+extra = json.loads(sys.argv[1])
+extra[6] = os.getpid() if extra[6] else 1
+sys.argv[1] = json.dumps(extra)
+`+script,JSON.stringify([screen,'/repo',null,history,null,previous,own,title]),JSON.stringify(locks)],{env:{...process.env,HOME:home},encoding:'utf8'}));
+ fn({run,name,files,ids});
+});}
+test('a thread name in the default title finds the one open primary with that name',{skip:process.platform!=='linux'},()=>titled(({run,name,files,ids})=>{
+ name(ids[0],'Fix the parser');name(ids[1],'Old name');name(ids[1],'Fix the parser');
+ for(const title of ['Fix the parser | repo','⠸ Fix the parser | repo','[ ! ] Action Required | Fix the parser | repo','Fix the pa… | repo']){
+  const result=run(title,[ids[1]]);assert.equal(result.file,files[1],title);assert.equal(result.evidence,'name');
+ }
+ assert.notEqual(run('Fix the parser | repo',[ids[0],ids[1]]).evidence,'name','two open threads share the name');
+ assert.equal(run('Fix the parser | repo',[]).file,null,'neither is open');
+ assert.notEqual(run('Fix the parser | elsewhere',[ids[1]]).evidence,'name','not the default title shape');
+}));
+test('a title without a name means a new conversation unless an exact check finds one',{skip:process.platform!=='linux'},()=>titled(({run,name,files,ids})=>{
+ const fresh='99999999-9999-9999-9999-999999999999';
+ name(ids[0],'Fix the parser');
+ assert.equal(run('repo',[fresh],{own:true}).evidence,'new');
+ assert.equal(run('repo',[ids[0],fresh],{own:true}).evidence,'new','after /new the named thread is not chosen');
+ assert.equal(run('repo',[ids[1]],{own:true}).file,files[1],'one unnamed primary held by this TUI');
+ assert.equal(run('repo',[]).evidence,'new');
+ const chat='First distinctive child message with enough characters\nSecond distinctive child reply with enough characters';
+ assert.equal(run('repo',[],{screen:chat}).file,files[1],'an unnamed thread still matches by text');
+ assert.equal(run('repo',[],{previous:files[1]}).previousUnnamed,true);
+ name(ids[1],'Child thread');
+ assert.equal(run('repo',[],{screen:chat}).evidence,'new','after /new the named thread\'s text is still on screen');
+ assert.equal(run('other',[]).evidence,'ambiguous');
+ assert.equal(run('repo',[],{screen:`Model: gpt-5\nSession: ${ids[0]}\nContext window: 30%`}).file,files[0]);
+ const after=run('repo',[ids[0],fresh],{own:true,previous:files[0]});
+ assert.equal(after.previousUnnamed,false);assert.equal(after.previousLocked,true);assert.equal(after.titleNamed,undefined);
+ assert.equal(run('repo',[ids[1],fresh],{own:true,previous:files[0]}).previousLocked,false);
+}));
+test('the name check drops a previous thread the title no longer names, and reports a shared name',{skip:process.platform!=='linux'},()=>titled(({run,name,files,ids})=>{
+ name(ids[0],'Fix the parser');name(ids[1],'Other work');
+ assert.equal(run('Other work | repo',[ids[0]],{previous:files[0]}).invalidPrevious,true,'the title names another thread');
+ assert.equal(run('Fix the parser | repo',[ids[1]],{previous:files[0]}).invalidPrevious,false);
+ name(ids[1],'Fix the parser');
+ const shared=run('Fix the parser | repo',[ids[0],ids[1]],{previous:files[0]});
+ assert.equal(shared.file,null);assert.equal(shared.nameShared,true);
+ assert.equal(run('Fix the parser | repo',[ids[0],ids[1]],{own:true}).nameShared,true,'this TUI holds both');
+ const unlogged='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';name(unlogged,'Only here');name(ids[0],'Only here');
+ const early=run('Only here | repo',[ids[0],unlogged]);
+ assert.equal(early.file,null,'a same-named open thread without a log yet');assert.equal(early.nameShared,true);assert.equal(early.titleNamed,true);
+ assert.notEqual(run('🐛 Fix the parser | repo',[ids[1]]).evidence,'name','only spinner glyphs are dropped');
+ appendFileSync(join(files[0],'../../../.codex/session_index.jsonl'),Buffer.from([0xed,0x95]));
+ assert.equal(run('Fix the parser | repo',[]).file,null,'a cut multibyte write does not stop the check');
+}));

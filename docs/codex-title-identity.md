@@ -7,8 +7,11 @@ codex -c 'tui.terminal_title=["app-name","thread-title","project-name","thread-i
 ```
 
 The layout does not edit global Codex configuration, install shell wrappers,
-change hooks, or restart existing sessions. Manually launched/pre-existing
-terminals without this override keep the screen-matching and `/status` fallback.
+change hooks, or restart existing sessions. Terminals without this override
+(started by hand, or before Chat) are found by the thread name in Codex's
+default title, `<thread name> | <project>`, matched in
+`~/.codex/session_index.jsonl` against the threads open now. The folder never
+identifies a conversation. Screen matching and `/status` remain the fallback.
 
 ## What was verified
 

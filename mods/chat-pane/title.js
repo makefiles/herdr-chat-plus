@@ -143,7 +143,11 @@ export function conversationTitle(terminal, sharedTitles = null) {
     if (!raw || /^agy(?:\s|$)/i.test(raw)) return "Antigravity";
     return raw;
   }
-  const identity = codexTitleIdentity(terminal);
+  // Showing a title is not trusting it: drop a trailing thread ID even where
+  // the launch arguments are unknown and it cannot identify the conversation.
+  const shownId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-(?:[0-9a-f]{12}|[0-9a-f]{5,11}(?:\.\.\.|…))$/i;
+  const identity = codexTitleIdentity(terminal)
+    || (terminal?.report?.app === "codex" && shownId.test(terminal.title?.split(" | ").at(-1)?.trim() ?? ""));
   if (!identity) {
     const raw = terminal?.title ?? "";
     const parts = raw.split(" | ");

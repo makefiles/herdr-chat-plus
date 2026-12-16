@@ -28,6 +28,16 @@ test("Codex lookup recovers the foreground PID without mistaking the shell for C
   assert.deepEqual(commands, [["sh", "72", "host"], ["sh", "73", "host"]]);
 });
 
+test("Codex lookup returns the argv Linux lists for that process", async () => {
+  const code = source.replace(/^import .*;\n/gm, "").replace(/export /g, "");
+  const codexProcess = runInNewContext(`${code}\ncodexProcess`, {
+    exec: async () => ({ code: 0, stdout: '84: Fri Dec 11 16:30:12 2026\n/bin/codex\n-c\ntui.terminal_title=["thread-id"]\n' }),
+  });
+  const found = await codexProcess({ address: "t1", state: "live", pid: 72 });
+  assert.equal(found.key, "84:Fri Dec 11 16:30:12 2026");
+  assert.deepEqual([...found.argv], ["/bin/codex", "-c", 'tui.terminal_title=["thread-id"]']);
+});
+
 test("the Codex lookup works with the ps of Linux and of macOS, and only finds one in the foreground", async () => {
   const dir = mkdtempSync(join(tmpdir(), "chat-ps-"));
   try {

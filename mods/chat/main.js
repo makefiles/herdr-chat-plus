@@ -424,7 +424,13 @@ export default class Chat extends View {
 
   terminal() {
     const address = this.term;
-    return address ? terminals().find((x) => x.address === address) ?? null : null;
+    const term = address ? terminals().find((x) => x.address === address) ?? null : null;
+    // A core without foreground details: lend the argv of the Codex found in
+    // the terminal's foreground group, so a title it was launched to show can
+    // identify the conversation. Its PID stays unknown.
+    const seen = this.codexArgv;
+    return term && !term.foreground && seen?.address === address && seen.pid === term.pid
+      ? { ...term, foreground: { argv: seen.argv } } : term;
   }
 
   label(name) {
@@ -2110,6 +2116,7 @@ export default class Chat extends View {
           let file = null;
           let waitingForLog = false;
           const observed = kind === "codex" ? await codexProcess(term) : null;
+          if (kind === "codex") this.codexArgv = observed?.argv ? { address: term.address, pid: term.pid, argv: observed.argv } : null;
           if (!stillCurrent()) return;
           if (kind === "codex" && !observed) throw new Error("Could not verify the Codex process");
           const sessionTerm = observed && !term.foreground?.pid
@@ -2143,7 +2150,14 @@ export default class Chat extends View {
             if (!stillCurrent()) return;
             this.codexProcessKey = process;
             waitingForLog = result.evidence === "title" && result.matchCount === 0 && !result.subagent;
-            const next = chooseBinding(previous, result, process);
+            if (result.titleNamed) this.namedTitleProcess = process;
+            const next = chooseBinding(previous, { ...result, titleShowedName: this.namedTitleProcess === process }, process);
+            // A title without a thread name: nothing to show yet. Wait for the
+            // log, but not past a finished turn that still left it unnamed.
+            if (result.evidence === "new" && !next) {
+              if (this.newSince?.process !== process) this.newSince = { process, turn: term.turn };
+              waitingForLog = !(Number.isSafeInteger(term.turn) && term.turn > this.newSince.turn);
+            } else this.newSince = null;
             this.binding = next;
             file = next?.file ?? null;
             if (key && JSON.stringify(saved ?? null) !== JSON.stringify(next)) {

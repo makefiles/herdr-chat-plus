@@ -39,6 +39,19 @@ test('a locally owned chat strips an obsolete remote prefix',()=>{
  const v=chat({terminal:'old-alias/t8',owner_tab:'tb-local'},panes,live,'new-alias/tb-remote');
  assert.equal(v.term,'t8');assert.equal(v.terminal(),live[0]);
 });
+test('observed Codex argv is lent only to the same shell of a terminal without foreground details',()=>{
+ const shell={address:'t8',pid:72,labels:{'herdr.tab':'tb-local'}};
+ const argv=['/bin/codex','-c','tui.terminal_title=["thread-id"]'];
+ const v=chat({terminal:'t8',owner_tab:'tb-local'},panes,[shell],'tb-local');
+ v.codexArgv={address:'t8',pid:72,argv};
+ assert.equal(v.terminal().foreground.argv,argv);
+ assert.equal(v.terminal().foreground.pid,undefined);
+ v.codexArgv={address:'t8',pid:73,argv};assert.equal(v.terminal(),shell);
+ v.codexArgv={address:'t9',pid:72,argv};assert.equal(v.terminal(),shell);
+ const reported={...shell,foreground:{pid:84,argv:['/bin/codex']}};
+ const w=chat({terminal:'t8',owner_tab:'tb-local'},panes,[reported],'tb-local');
+ w.codexArgv={address:'t8',pid:72,argv};assert.equal(w.terminal(),reported);
+});
 test('missing remote terminal never falls back to local t8',()=>{
  const v=chat({terminal:'t8',owner_tab:'tb-remote'},panes,[live[0]],'tb-local');
  assert.equal(v.terminal(),null);

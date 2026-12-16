@@ -50,10 +50,15 @@ pid=$(ps -e -o pid= -o pgid= -o tpgid= -o comm= |
     END { if (count == 1) print pid; else exit 1 }
   ') || exit 1
 printf '%s:' "$pid"
-ps -p "$pid" -o lstart=
+ps -p "$pid" -o lstart= || exit 1
+# Linux: its exact argv, one per line, for the terminal-title identity check.
+if [ -r "/proc/$pid/cmdline" ]; then tr '\\0' '\\n' < "/proc/$pid/cmdline"; fi
 `, [String(term.pid)], on);
-  const match = /^(\d+):\s*(\S.+)$/.exec(result.stdout.trim());
-  return result.code === 0 && match ? { pid: Number(match[1]), key: `${match[1]}:${match[2]}` } : null;
+  const [first = "", ...rest] = result.stdout.split("\n");
+  const match = /^(\d+):\s*(\S.+)$/.exec(first.trim());
+  if (result.code !== 0 || !match) return null;
+  const argv = rest.at(-1) === "" ? rest.slice(0, -1) : rest;
+  return { pid: Number(match[1]), key: `${match[1]}:${match[2].trim()}`, argv: argv.length ? argv : null };
 }
 
 // Claude Code writes ~/.claude/sessions/<pid>.json with the live session id.

@@ -24,8 +24,11 @@ try:
     previous_valid = not previous or primary(read_meta(previous))
 except Exception:
     previous_valid = False
+name_shared = named = False
 def emit(**result):
     result["invalidPrevious"] = not previous_valid
+    if name_shared: result["nameShared"] = True
+    if named: result["titleNamed"] = True
     print(json.dumps(result)); sys.exit()
 # The terminal supplied this identity. Never replace it with a cwd/text guess
 # while its new log is being created or when the prefix is ambiguous.
@@ -71,6 +74,57 @@ def writer_ids(pid):
     except OSError:
         return set()
 writers = writer_ids(extra[2] if len(extra) > 2 else None)
+# Codex's default terminal title is "<thread name> | <project>", or only the
+# project while the thread has no name. Recognize only that shape; the folder
+# names the project, it never identifies a conversation.
+def title_parts(text):
+    text = re.sub(r"^[\\u2800-\\u28ff]+\\s+", "", text.strip())
+    parts = [part.strip() for part in text.split(" | ")]
+    if parts and re.fullmatch(r"\\[[^\\]]*\\]\\s*Action Required", parts[0], re.I): parts = parts[1:]
+    return [part for part in parts if part]
+title = extra[3] if len(extra) > 3 and isinstance(extra[3], str) else ""
+projects = {p.name for p in [pathlib.Path(cwd), *pathlib.Path(cwd).parents] if p.name} if cwd else set()
+shown = title_parts(title)
+named = " | ".join(shown[:-1]) if len(shown) >= 2 and shown[-1] in projects else None
+unnamed = len(shown) == 1 and shown[0] in projects
+names = None
+def thread_names():
+    global names
+    if names is None:
+        names = {}
+        try:
+            with open(root.parent/"session_index.jsonl", encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    try: item = json.loads(line)
+                    except ValueError: continue
+                    if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("thread_name"), str):
+                        names[item["id"]] = " ".join(item["thread_name"].split())
+        except OSError: pass
+    return names
+def same_name(stored, text):
+    text = " ".join(text.split())
+    if not stored: return False
+    cut = re.fullmatch(r"(.{8,}?)(?:\\.\\.\\.|…)", text, re.S)
+    return stored == text or bool(cut and stored.startswith(cut.group(1)))
+def previous_name():
+    try: return thread_names().get(read_meta(previous).get("id"))
+    except Exception: return None
+# Threads some process has open now: this TUI, or a daemon serving it.
+def open_ids():
+    if not sys.platform.startswith("linux"): return None
+    try:
+        lockdir = root.parent/"thread-writer-locks"
+        if not lockdir.is_dir(): return None
+        with open("/proc/locks") as stream:
+            keys = {row[5] for row in map(str.split, stream) if len(row) >= 6 and row[1] == "FLOCK" and row[3] == "WRITE"}
+        ids = set()
+        for path in lockdir.glob("*.lock"):
+            if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", path.stem): continue
+            st = path.lstat()
+            if "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino) in keys: ids.add(path.stem)
+        return ids
+    except OSError:
+        return None
 subagents = set()
 found = []
 all_sessions = []
@@ -123,16 +177,32 @@ if status and len(set(ids)) == 1:
     emit(file=matches[0] if len(matches)==1 else None,evidence="status")
 if panels:
     emit(file=None,evidence="ambiguous")
-# A missing log may be a new primary being created during a switch.
+# The name Codex gave the thread, held open now by exactly one primary.
+if named:
+    # Count named threads from the index, not only those with a readable log.
+    ids = {ident for ident, name in thread_names().items() if same_name(name, named)} - subagents
+    live = open_ids()
+    if live is not None: ids &= live
+    # A TUI that holds its threads itself shows one of them.
+    ids = {ident for ident in ids if not writers or ident in writers}
+    hits = [p for p, ident in all_sessions if ident in ids]
+    if len(ids) == 1 and len(hits) == 1: emit(file=hits[0], evidence="name")
+    # The title names another thread, or a name several open threads share.
+    if previous and not same_name(previous_name(), named): previous_valid = False
+    name_shared = len(ids) > 1
+# A missing log may be a new primary being created during a switch. Below,
+# a title without a name means "new" when no exact check finds the thread.
 if writers:
     if writer_ids(extra[2]) != writers:
         emit(file=None, evidence="writer", previousLocked=False)
     matches = [(p, ident) for p, ident in all_sessions if ident in writers]
     if len(matches) == 1 and writers - subagents == {matches[0][1]}:
         emit(file=matches[0][0], evidence="writer")
+    if unnamed: emit(file=None, evidence="new", previousUnnamed=not previous_name(), previousLocked=any(p == previous for p, _ in matches))
     emit(file=None, evidence="writer", previousLocked=any(p == previous for p, _ in matches))
 # Bound the work. Never discard older candidates and select a newer one instead.
 if len(found) > 40:
+    if unnamed: emit(file=None, evidence="new", previousUnnamed=not previous_name())
     emit(file=None,evidence="too-many-candidates")
 anchors = []
 for line in screen.splitlines():
@@ -173,11 +243,15 @@ for path, hits, positions in scores:
     ordered = any(positions[a] < positions[b] for a in unique for b in unique if a < b)
     if ordered: winners.append(path)
 file = winners[0] if len(winners)==1 and not failed else None
+# An unnamed title is not a named thread's, though after /new that thread's
+# messages may still be on the screen.
+if file and unnamed and thread_names().get(dict(found).get(file)): file = None
+if not file and unnamed: emit(file=None, evidence="new", previousUnnamed=not previous_name())
 emit(file=file,evidence="text" if file else "ambiguous")
 `;
 
 export async function resolveSession(term, screen, hint, previous = null) {
-  const result = await exec("python3", ["-c", SESSION_PY, JSON.stringify([screen, term.foreground?.cwd ?? "", hint, HISTORY_PY, codexTitleIdentity(term), previous, term.foreground?.pid])], { on: machineOf(term.address), timeout: 30000 });
+  const result = await exec("python3", ["-c", SESSION_PY, JSON.stringify([screen, term.foreground?.cwd ?? "", hint, HISTORY_PY, codexTitleIdentity(term), previous, term.foreground?.pid, term.title ?? ""])], { on: machineOf(term.address), timeout: 30000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not identify the conversation");
   return JSON.parse(result.stdout);
 }

@@ -27,10 +27,14 @@ test('exit and trust/startup states cannot reuse a leftover title',()=>{
  assert.equal(api.codexTitleIdentity({...terminal,report:null}),null);
  assert.equal(api.codexTitleIdentity({...terminal,foreground:{argv:['/bin/zsh']}}),null);
 });
-test('display names hide transport IDs without modifying unconfigured titles',()=>{
+test('display names hide transport IDs, though only configured titles identify',()=>{
  assert.equal(api.conversationTitle(terminal),'Example | project');
  assert.equal(api.conversationTitle({...terminal,title:`codex | ${id} | project | ${id.slice(0,29)}...`}), 'project');
- assert.equal(api.conversationTitle({...terminal,foreground:{argv:['codex']}}),terminal.title);
+ // Unknown launch arguments: never identity, but the header still drops the ID.
+ assert.equal(api.codexTitleIdentity({...terminal,foreground:{argv:['codex']}}),null);
+ assert.equal(api.conversationTitle({...terminal,foreground:{argv:['codex']}}),'Example | project');
+ assert.equal(api.conversationTitle({...terminal,foreground:undefined,title:`codex | ${id} | project | ${id.slice(0,29)}...`}),'project');
+ assert.equal(api.conversationTitle({...terminal,foreground:undefined,report:{app:'claude-code'}}),terminal.title);
 });
 test('a changed title invalidates an old file within the same process',()=>{
  const identity=api.codexTitleIdentity(terminal);
