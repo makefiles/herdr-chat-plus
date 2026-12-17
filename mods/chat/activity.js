@@ -98,6 +98,29 @@ export function patchChanges(patch) {
   }
   return files.map(file=>({...file,diff:file.diff.join('\n')}));
 }
+// QuickJS can interrupt a render if unanchored regexes scan entire tool logs.
+// Jump to line starts and exact JSON keys, then test only at those offsets.
+function failedOutput(result, patch, wrapper) {
+  const message = patch ? /(?:apply_patch verification failed:|Failed to find expected lines|Error:)/iy : /Error:/iy;
+  if (message.test(result)) return true;
+  for (const prefix of patch ? ["\na", "\nA", "\nf", "\nF", "\ne", "\nE"] : ["\ne", "\nE"]) {
+    for (let i = result.indexOf(prefix); i >= 0; i = result.indexOf(prefix, i + 2)) {
+      message.lastIndex = i + 1;
+      if (message.test(result)) return true;
+    }
+  }
+  if (!wrapper) return false;
+  return hasValue(result, '"isError"', /\s*:\s*true/y) || hasValue(result, '"exit_code"', /\s*:\s*[1-9]/y);
+}
+
+function hasValue(result, key, pattern) {
+  for (let i = result.indexOf(key); i >= 0; i = result.indexOf(key, i + 1)) {
+    pattern.lastIndex = i + key.length;
+    if (pattern.test(result)) return true;
+  }
+  return false;
+}
+
 const cache=new WeakMap();
 export function toolDetails(item) {
   let known=cache.get(item);
@@ -156,9 +179,11 @@ export function toolDetails(item) {
     known={source:item.input,name:item.name,wrapper,isPatch:patches.length>0,details:{name,summary,changes,commands,displayInput,todos,planExplanation}};cache.set(item,known);
   }
   const result = typeof item.result === 'string' ? item.result : '';
-  const patchFailed = known.isPatch && /(?:^|\n)(?:apply_patch verification failed:|Failed to find expected lines|Error:)/i.test(result);
-  const wrapperFailed = known.wrapper && (/(?:^|\n)Error:/i.test(result) || /"(?:isError)"\s*:\s*true|"exit_code"\s*:\s*[1-9]\d*/.test(result));
-  const failed = Boolean(item.error) || patchFailed || wrapperFailed;
+  if (known.result !== result) {
+    known.failed = (known.isPatch || known.wrapper) && failedOutput(result, known.isPatch, known.wrapper);
+    known.result = result;
+  }
+  const failed = Boolean(item.error) || known.failed;
   return {...item,...known.details,error:failed};
 }
 export function withChanges(entries) {

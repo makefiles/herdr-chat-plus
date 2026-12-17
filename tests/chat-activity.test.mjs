@@ -110,3 +110,33 @@ test('Write, TodoWrite and update_plan extract file additions and normalized pla
  assert.equal(plan.todos.length,2);
  assert.equal(plan.todos[1].text,'Two');
 });
+
+test('long outputs retain late failures and invalidate cached status when the result changes',()=>{
+ const item=wrapped('await tools.exec_command({cmd:"pwd"})');
+ const prefix='테스트 내용입니다 '.repeat(10000)+'\n{"exit_code":0,"isError":false}\n';
+ for(const [suffix,expected] of [['inline Error: ignored',false],['eRRor: failed',true],
+   ['{"isError" : true}',true],['{"exit_code" : 12}',true],['{"exit_code":0}',false]]){
+  item.result=prefix+suffix;
+  assert.equal(toolDetails(item).error,expected);
+  assert.equal(toolDetails(item).error,expected);
+ }
+ item.error=true;
+ assert.equal(toolDetails(item).error,true);
+ item.error=false;
+ assert.equal(toolDetails(item).error,false);
+ item.result=prefix+'Failed to find expected lines';
+ assert.equal(toolDetails(item).error,false);
+ item.input=`await tools.apply_patch(${JSON.stringify(patch)})`;
+ assert.equal(toolDetails(item).error,true);
+});
+
+test('only line-start diagnostics count across many lines, regardless of case',()=>{
+ const item=wrapped(`await tools.apply_patch(${JSON.stringify(patch)})`);
+ const lines='output: Error: not a diagnostic\r\n'.repeat(10000);
+ for(const marker of ['ERROR:', 'error:', 'Apply_patch verification failed:', 'apply_patch verification failed:', 'failed to find expected lines', 'Failed to find expected lines']){
+  item.result=lines+' '+marker;
+  assert.equal(toolDetails(item).error,false);
+  item.result=lines+marker;
+  assert.equal(toolDetails(item).error,true);
+ }
+});
