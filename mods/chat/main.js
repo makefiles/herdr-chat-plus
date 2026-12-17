@@ -37,7 +37,7 @@ import { renderTable } from "./table-view.js";
 import { splitMarkdownTables } from "./table.js";
 import { sidebarVisible, hoverGeometry } from "./hover-diff.js";
 import { fileLink, inBrowser, previewKey, previewLayout } from "./preview.js";
-import { fileNames, linkFiles, keepTildes, keepBreaks, FIND_FILES } from "./links.js";
+import { fileNames, linkFiles, highlightReply, keepTildes, keepBreaks, FIND_FILES } from "./links.js";
 import { imageWindow } from "./image-size.js";
 import { diffLines, diffGroups } from "./diff.js";
 import { compactSettings, toolSummary, summaryLine, commandPreview, asksPerson } from "./display.js";
@@ -870,9 +870,9 @@ export default class Chat extends View {
   reply(e, t) {
     const parts = splitCode(e.text ?? "").flatMap(part => part.md != null ? splitMarkdownTables(part.md) : [part]);
     const select = this.quoteSelect(e);
-    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, this.withFileLinks(e, e.text), select));
+    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, this.withFileLinks(e, e.text), select, true));
     return v_flex().w_full().gap(8).children(parts.map((p, n) => {
-      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, this.withFileLinks(e, p.md), select));
+      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, this.withFileLinks(e, p.md), select, true));
       if (p.table) return this.markdownTable(`${e.key}-${n}`, p.table, t, e);
       const id = `${e.key}-${n}`;
       const done = this.copied === id;
@@ -975,7 +975,7 @@ export default class Chat extends View {
   }
 
   markdownTable(id, table, t, e) {
-    return renderTable(id, table, t, settings().dark, (key, text) => this.markdown(key, e ? this.withFileLinks(e, text) : text));
+    return renderTable(id, table, t, settings().dark, (key, text) => this.markdown(key, e ? this.withFileLinks(e, text) : text, null, true));
   }
 
   // The command or tool running now, with its output so far, as the terminal
@@ -3685,8 +3685,9 @@ export default class Chat extends View {
   }
 
   // `onSelect`: told what is selected in the text, as a reply's Quote is.
-  markdown(id, text, onSelect) {
+  markdown(id, text, onSelect, reply = false) {
     const raw = (key, value) => TextView.markdown(key, value).selectable(true)
+      .when(reply, (el) => highlightReply(el, value))
       .on_link_click((url, cx) => this.openFilePreview(url, cx))
       .when(Boolean(onSelect), (el) => el.on_selection_change((selection, cx) => onSelect(key, selection, cx)));
     if (!text.includes("|")) return raw(id, text);

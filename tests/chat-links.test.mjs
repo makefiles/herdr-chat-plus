@@ -114,3 +114,13 @@ test("the line breaks a person typed are drawn; blank lines and code stay as wri
   const bubble = source.slice(source.indexOf('settings().dark ? "#4e3087"'));
   assert.match(bubble.slice(0, 250), /keepBreaks\(emojify\(e\.text\)\)/);
 });
+
+test("reply highlights use UTF-16 source offsets without changing links or fenced code", () => {
+  const text = "😀 [`a.md`](</a.md>) and `git status`\n- **완료** 작업\n주의: 확인\n**오류:** 확인\n실패하지 않았습니다\n성공 여부\n~~~\n오류: `raw`\n~~~\nWarning: check\n성공\r\n다음 내용\n`unfinished";
+  const ranges = [];
+  const view = { highlight_range(start, end, color) { ranges.push([text.slice(start, end), color]); } };
+  assert.equal(links.highlightReply(view, text), view);
+  assert.deepEqual(ranges.map(([label]) => label), ["git status", "완료", "주의", "오류", "Warning", "성공"]);
+  assert.equal(new Set(ranges.map(([, color]) => color)).size, 4);
+  assert.equal(ranges[2][1], ranges[4][1]);
+});

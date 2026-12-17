@@ -53,3 +53,24 @@ for name; do
   case "$name" in "~/"*) file="$HOME/\${name#"~/"}" ;; /*) file="$name" ;; *) file="$PWD/$name" ;; esac
   [ -f "$file" ] && printf '%s\\n%s\\n' "$name" "$file"
 done; true`;
+
+// Match explicit status labels, not prose like "성공 여부". Use the final
+// Markdown offsets so links, selection and copying share the original text.
+const LABEL = /(?:^|\n)[ \t]*(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)?(?:\*\*)?(완료|성공|주의|경고|오류|실패|done|success|warning|caution|error|failed|failure)(?=[:：]|\*\*(?:\s|[:：]|$)|[ \t]*(?:\r?\n|$))/;
+const REPLY = new RegExp(CODE.source + "|" + LABEL.source, "gi");
+
+export function highlightReply(view, text) {
+  for (const match of text.matchAll(REPLY)) {
+    const [whole, , ticks, code, label] = match;
+    if (code) {
+      const start = match.index + ticks.length;
+      view.highlight_range(start, start + code.length, "#a855f74d");
+    } else if (label) {
+      const end = match.index + whole.length;
+      const color = /^(완료|성공|done|success)$/i.test(label) ? "#22c55e50"
+        : /^(주의|경고|warning|caution)$/i.test(label) ? "#fbbf2466" : "#ef44444d";
+      view.highlight_range(end - label.length, end, color);
+    }
+  }
+  return view;
+}
