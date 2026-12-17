@@ -864,16 +864,30 @@ export default class Chat extends View {
     });
   }
 
+  // Keep only parsed data for one page, never native views or selection callbacks.
+  replyParts(e) {
+    const text = e.text ?? "";
+    if (!this.replyCache || this.replyCache.gen !== this.gen) this.replyCache = { gen: this.gen, entries: new Map() };
+    const cache = this.replyCache.entries;
+    const old = cache.get(e.key);
+    if (old?.text === text) return old;
+    const parts = splitCode(text).flatMap(part => part.md != null && part.md.includes("|") ? splitMarkdownTables(part.md) : [part]);
+    const parsed = { text, parts, highlights: new Map() };
+    if (!old && cache.size >= PAGE) cache.delete(cache.keys().next().value);
+    cache.set(e.key, parsed);
+    return parsed;
+  }
+
   // A reply: its markdown, with each code block drawn on its own so it gets
   // a Copy button and a Play button: shell code runs in a console beside the
   // chat when one is open; otherwise Play puts the code in the message box.
   reply(e, t) {
-    const parts = splitCode(e.text ?? "").flatMap(part => part.md != null ? splitMarkdownTables(part.md) : [part]);
+    const { parts, highlights } = this.replyParts(e);
     const select = this.quoteSelect(e);
-    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, this.withFileLinks(e, e.text), select, true));
+    if (parts.length === 1 && parts[0].md != null) return div().w_full().child(this.markdown(e.key, this.withFileLinks(e, e.text), select, highlights));
     return v_flex().w_full().gap(8).children(parts.map((p, n) => {
-      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, this.withFileLinks(e, p.md), select, true));
-      if (p.table) return this.markdownTable(`${e.key}-${n}`, p.table, t, e);
+      if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, this.withFileLinks(e, p.md), select, highlights));
+      if (p.table) return this.markdownTable(`${e.key}-${n}`, p.table, t, e, highlights);
       const id = `${e.key}-${n}`;
       const done = this.copied === id;
       const pic = isMermaid(p.lang) ? [this.mermaidRef(p.code), this.mermaidRef(p.code, !settings().dark)].find((ref) => typeof this.images[ref] === "object") : null;
@@ -974,8 +988,8 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  markdownTable(id, table, t, e) {
-    return renderTable(id, table, t, settings().dark, (key, text) => this.markdown(key, e ? this.withFileLinks(e, text) : text, null, true));
+  markdownTable(id, table, t, e, highlights) {
+    return renderTable(id, table, t, settings().dark, (key, text) => this.markdown(key, e ? this.withFileLinks(e, text) : text, null, highlights));
   }
 
   // The command or tool running now, with its output so far, as the terminal
@@ -2948,6 +2962,7 @@ export default class Chat extends View {
   // Sent messages leave the queue once the log records them: a user message
   // added since, with the same text (files only: any new one).
   settle() {
+    if (!this.pending.length) return;
     const users = (this.t?.entries ?? []).filter((e) => e.kind === "user" && !e.command);
     // One the log never matched goes once the agent has been idle a while.
     const status = this.terminal()?.status;
@@ -3033,22 +3048,31 @@ export default class Chat extends View {
 
   shown() {
     const entries = this.t?.entries ?? [];
-    // Streaming replies/tools mutate in place; only new entries change the
-    // settings projection. Avoid walking the full history on hover or resize.
-    if (this.displaySource !== entries || this.displayCount !== entries.length || this.displayRevision !== this.t?.revision) {
+    // withChanges copies thinking entries, while replies keep their original object.
+    const last = entries.at(-1);
+    const thinking = last?.kind === "thinking" ? last.text : null;
+    if (this.displaySource !== entries || this.displayCount !== entries.length ||
+        this.displayRevision !== this.t?.revision || this.displayThinking !== thinking) {
       this.displayEntries = withChanges(compactSettings(entries));
+      this.searchCache = null;
       this.displaySource = entries;
       this.displayCount = entries.length;
       this.displayRevision = this.t?.revision;
+      this.displayThinking = thinking;
     }
     let ents = this.displayEntries;
     // Searching: only what matches, the newest 200.
     const q = this.searching ? this.search.value().trim().toLowerCase() : "";
     if (q) {
+      // An assistant reply can grow without a tool revision.
+      const tail = last?.text;
+      if (this.searchCache?.q === q && this.searchCache.tail === tail) return this.searchCache.result;
       const text = (e) => [e.text, e.title, e.detail, ...(e.items ?? []).flatMap((i) => [i.name, i.summary, i.result])].filter(Boolean).join("\n").toLowerCase();
       ents = ents.filter((e) => text(e).includes(q));
       this.matches = ents.length;
-      return { start: Math.max(0, ents.length - 200), ents };
+      const result = { start: Math.max(0, ents.length - 200), ents };
+      this.searchCache = { q, tail, result };
+      return result;
     }
     let start = Math.max(0, ents.length - this.limit);
     if (this.off > 24 && !this.earlier && this.frozenStart != null) {
@@ -3067,6 +3091,7 @@ export default class Chat extends View {
 
   closeSearch(cx) {
     this.searching = false;
+    this.searchCache = null;
     this.search.set_value("");
     this.off = 0;
     this.input.focus();
@@ -3685,12 +3710,12 @@ export default class Chat extends View {
   }
 
   // `onSelect`: told what is selected in the text, as a reply's Quote is.
-  markdown(id, text, onSelect, reply = false) {
+  markdown(id, text, onSelect, highlights) {
     const raw = (key, value) => TextView.markdown(key, value).selectable(true)
-      .when(reply, (el) => highlightReply(el, value))
+      .when(Boolean(highlights), (el) => highlightReply(el, value, highlights))
       .on_link_click((url, cx) => this.openFilePreview(url, cx))
       .when(Boolean(onSelect), (el) => el.on_selection_change((selection, cx) => onSelect(key, selection, cx)));
-    if (!text.includes("|")) return raw(id, text);
+    if (highlights || !text.includes("|")) return raw(id, text);
     const parts = splitMarkdownTables(text);
     if (!parts.some(part => part.table)) return raw(id, text);
     const t = theme();

@@ -216,18 +216,13 @@ export function withChanges(entries) {
     if(entry.kind==='tools') {
       // The change card already summarizes a successful edit-only call.
       // Keep mixed calls, failures and pending edits in the activity stream.
-      const visible=entry.items.filter(raw=>{
-        const detail=toolDetails(raw);
-        return !(raw.result!==null&&!detail.error&&detail.name==='Edit'&&detail.changes.length
-          &&!detail.commands.length&&!detail.todos?.length&&!detail.images?.length);
-      });
-      if(visible.length) {
-        if(pendingTools) pendingTools={...pendingTools,items:[...pendingTools.items,...visible]};
-        else pendingTools={...entry,items:[...visible]};
-      }
+      const visible=[];
       for(const raw of entry.items) {
+        const detail=toolDetails(raw);
+        const editOnly=raw.result!==null&&!detail.error&&detail.name==='Edit'&&detail.changes.length
+          &&!detail.commands.length&&!detail.todos?.length&&!detail.images?.length;
+        if(!editOnly)visible.push(raw);
         // Only acknowledged successful calls can claim an applied change.
-        const detail = toolDetails(raw);
         if(raw.result===null||detail.error)continue;
         for(const file of detail.changes) {
           start??=entry.key;
@@ -235,6 +230,10 @@ export function withChanges(entries) {
           changed.set(file.path,previous?{...file,added:previous.added==null||file.added==null?null:previous.added+file.added,
             removed:previous.removed==null||file.removed==null?null:previous.removed+file.removed,diff:previous.diff+'\n'+file.diff}:file);
         }
+      }
+      if(visible.length) {
+        if(pendingTools) pendingTools={...pendingTools,items:[...pendingTools.items,...visible]};
+        else pendingTools={...entry,items:visible};
       }
       continue;
     }

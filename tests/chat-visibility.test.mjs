@@ -163,3 +163,45 @@ test('a slow initial read gets a longer deadline on retry',async()=>{
   now=122000;check();assert.equal(loads,2);
   now=182000;check();assert.equal(loads,3);
 });
+
+test('search shares results until the query, last text, tool revision or transcript changes',()=>{
+  const {view,context}=setup();
+  context.compactSettings=x=>x;
+  context.withChanges=x=>x.slice();
+  const tool={result:'foo'}, last={kind:'assistant',text:'bar'};
+  const entries=[{kind:'tools',items:[tool]},last];
+  let query='foo';
+  Object.assign(view,{t:{entries,revision:0},searching:true,search:{value:()=>query}});
+  const first=view.shown().ents;
+  assert.equal(first.length,1);
+  assert.equal(view.shown().ents,first);
+  last.text='foo';
+  assert.equal(view.shown().ents.length,2);
+  tool.result='bar';view.t.revision++;
+  assert.equal(view.shown().ents.length,1);
+  query='BAR';
+  assert.equal(view.shown().ents[0],entries[0]);
+  view.t.entries=[last,last];
+  assert.equal(view.shown().ents.length,0);
+});
+
+test('settle skips the transcript when no sent messages are pending',()=>{
+  const {view}=setup();
+  Object.assign(view,{pending:[],t:{get entries(){throw Error('unnecessary scan')}}});
+  view.settle();
+});
+
+test('search follows in-place updates to projected thinking and assistant entries',async()=>{
+  const {Transcript}=await import('../mods/chat/parse.js');
+  const {withChanges}=await import('../mods/chat/activity.js');
+  const {compactSettings}=await import('../mods/chat/display.js');
+  for(const kind of ['thinking','assistant']){
+    const {view,context}=setup(), t=new Transcript('codex');
+    Object.assign(context,{withChanges,compactSettings});
+    Object.assign(view,{t,searching:true,search:{value:()=>'beta'}});
+    t[kind]('alpha');
+    assert.equal(view.shown().ents.length,0);
+    t[kind]('beta');
+    assert.equal(view.shown().ents[0]?.text,'alpha\n\nbeta',kind);
+  }
+});

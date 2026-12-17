@@ -59,18 +59,29 @@ done; true`;
 const LABEL = /(?:^|\n)[ \t]*(?:(?:[-*+>]|\d+[.)]|#{1,6})[ \t]+)?(?:\*\*)?(완료|성공|주의|경고|오류|실패|done|success|warning|caution|error|failed|failure)(?=[:：]|\*\*(?:\s|[:：]|$)|[ \t]*(?:\r?\n|$))/;
 const REPLY = new RegExp(CODE.source + "|" + LABEL.source, "gi");
 
-export function highlightReply(view, text) {
+function replyRanges(text) {
+  const ranges = [];
   for (const match of text.matchAll(REPLY)) {
     const [whole, , ticks, code, label] = match;
     if (code) {
       const start = match.index + ticks.length;
-      view.highlight_range(start, start + code.length, "#a855f74d");
+      ranges.push([start, start + code.length, "#a855f74d"]);
     } else if (label) {
       const end = match.index + whole.length;
       const color = /^(완료|성공|done|success)$/i.test(label) ? "#22c55e50"
         : /^(주의|경고|warning|caution)$/i.test(label) ? "#fbbf2466" : "#ef44444d";
-      view.highlight_range(end - label.length, end, color);
+      ranges.push([end - label.length, end, color]);
     }
   }
+  return ranges;
+}
+
+export function highlightReply(view, text, cache) {
+  let ranges = cache?.get(text);
+  if (!ranges) {
+    ranges = replyRanges(text);
+    cache?.set(text, ranges);
+  }
+  for (const [start, end, color] of ranges) view.highlight_range(start, end, color);
   return view;
 }

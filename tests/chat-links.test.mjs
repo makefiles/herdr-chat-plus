@@ -124,3 +124,35 @@ test("reply highlights use UTF-16 source offsets without changing links or fence
   assert.equal(new Set(ranges.map(([, color]) => color)).size, 4);
   assert.equal(ranges[2][1], ranges[4][1]);
 });
+
+test("reply analysis is reused until source text or rendered links change", () => {
+  let splits = 0;
+  const Chat = runInNewContext(source + "\nChat", { View: class {}, ...links,
+    splitMarkdownTables: md => { splits++; return [{md}]; } });
+  const chat = Object.create(Chat.prototype);
+  const entry = {key:"streaming", text:"`a.md` |"};
+  const current = chat.replyParts(entry);
+  assert.equal(chat.replyParts({...entry}), current);
+  assert.equal(splits, 1);
+  const seen = [];
+  const view = {highlight_range: (a,b) => seen.push([a,b])};
+  links.highlightReply(view, entry.text, current.highlights);
+  links.highlightReply(view, entry.text, current.highlights);
+  links.highlightReply(view, "[`a.md`](</a.md>)", current.highlights);
+  assert.deepEqual(seen, [[1,5],[1,5]]);
+  entry.text = "`b.md` |";
+  assert.equal(chat.replyParts(entry).parts[0].md,entry.text);
+  assert.equal(splits,2);
+});
+
+test("reply cache is bounded and resets when switching conversations", () => {
+  const Chat = runInNewContext(source + "\nChat", { View: class {} });
+  const chat = Object.create(Chat.prototype);
+  const first = {key:"first", text:"hello"};
+  const initial = chat.replyParts(first);
+  for (let i=0; i<100; i++) chat.replyParts({key:String(i), text:"answer"});
+  const next = chat.replyParts(first);
+  assert.notEqual(next,initial);
+  chat.gen=2;
+  assert.notEqual(chat.replyParts(first),next);
+});

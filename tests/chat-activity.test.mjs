@@ -140,3 +140,14 @@ test('only line-start diagnostics count across many lines, regardless of case',(
   assert.equal(toolDetails(item).error,true);
  }
 });
+
+test('a mixed tool group describes each item once while retaining failed edits',()=>{
+ const edit=wrapped(`await tools.apply_patch(${JSON.stringify(patch)})`);
+ const failed={...edit,error:true};
+ let reads=0;
+ const command={...wrapped('await tools.exec_command({cmd:"pwd"})'),get summary(){reads++;return 'pwd';}};
+ const shown=withChanges([{kind:'tools',key:'t',items:[edit,command,failed]}]);
+ assert.equal(reads,1);
+ assert.deepEqual(shown[0].items,[command,failed]);
+ assert.equal(shown[1].files[0].added,1);
+});
