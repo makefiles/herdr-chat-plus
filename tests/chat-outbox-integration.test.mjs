@@ -148,3 +148,47 @@ test('a prior failed idle delivery does not force the next idle message into the
  assert.equal(tasks.length,1);assert.equal(chat.pending[0].text,'new request');assert.equal(chat.outbox.visibleItems.length,0);
  assert.equal(chat.outbox.failedItems[0],old);await tasks[0]();
 });
+test('after a usage limit Enter sends only the new draft, preserving the paused backlog',async()=>{
+ for(const status of ['idle','done','error','working','blocked','unidentified','sending']){
+  const {chat,context,cx,tasks,calls}=make();let draft='try again';
+  context.status=['unidentified','sending'].includes(status)?'idle':status;
+  const old=chat.outbox.enqueue({text:'old',paths:[],attachments:[]},context.scope);
+  if(status==='unidentified') context.scope=null;
+  if(status==='sending') chat.outbox.claim(context);
+  Object.assign(chat,{sessionResolved:true,t:{issue:{usage:true},entries:[],markInput(){}},
+   terminal:()=>({status:context.status}),slash:()=>null,mentionMenu:()=>null,emojiMenu:()=>null,
+   panelLive:()=>false,typedCommand:()=>null,input:{value:()=>draft,set_value:value=>{draft=value;}},
+   attach:[{path:'/a.png'}],pumpOutbox:pump});
+  send.call(chat,cx);
+  if(['idle','done','error'].includes(status)){
+   assert.equal(tasks.length,1,status);assert.equal(draft,'');
+   await tasks.shift()();assert.equal(calls[0][0],'try again');assert.deepEqual(calls[0][1],['/a.png']);
+   assert.equal(calls[0][3].steer,false);assert.equal(calls[0][3].idleOnly,status==='idle');
+   pump.call(chat,cx);assert.equal(old.state,'queued');
+  }else{
+   assert.equal(draft,'try again');assert.equal(chat.attach.length,1);
+  }
+  assert.deepEqual(chat.outbox.items,[old]);assert.equal(tasks.length,0);
+ }
+});
+test('a limit retry stays recoverable if work starts during the terminal check',async()=>{
+ for(const status of ['done','error']){
+  const {chat,context,cx,tasks,calls}=make();context.status=status;
+  chat.t={issue:{usage:true},entries:[],markInput(){}};
+  chat.terminal=()=>({status:context.status,foreground:{pid:42}});
+  chat.deliver=delivery(async args=>{calls.push(args);return {code:0};});
+  const item=chat.outbox.enqueue({text:'retry',paths:[],attachments:[],direct:true},context.scope);
+  pump.call(chat,cx,item.id,false);
+  const sending=tasks.shift()();context.status='working';await sending;
+  assert.equal(calls.length,0);assert.deepEqual(chat.outbox.failedItems,[item]);
+ }
+});
+test('automatic delivery waits for the full replay including any final usage error',()=>{
+ const {chat,context,cx,tasks}=make();context.status='idle';
+ const item=chat.outbox.enqueue({text:'wait',paths:[],attachments:[]},context.scope);
+ chat.activeTail={ready:false};pump.call(chat,cx);
+ chat.activeTail={ready:true,feeding:true};pump.call(chat,cx);
+ chat.activeTail.feeding=false;chat.t={issue:{usage:true}};pump.call(chat,cx);
+ assert.equal(tasks.length,0);assert.equal(item.state,'queued');
+ chat.t=null;pump.call(chat,cx);assert.equal(tasks.length,1);
+});

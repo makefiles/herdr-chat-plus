@@ -690,6 +690,7 @@ export default class Chat extends View {
         }
         if (this.streamLoop === loop) {
           await this.flushTail(cx);
+          if (this.streamLoop !== loop) return;
           this.streamLoop = null;
           this.stream = null;
           this.running = null;
@@ -752,7 +753,8 @@ export default class Chat extends View {
             await sleep(cx, 100);
             if (this.streamLoop === loop && this.chatVisible()) await this.flushTail(cx);
           }
-          if (this.streamLoop !== loop || !this.chatVisible()) {
+          if (this.streamLoop !== loop) return;
+          if (!this.chatVisible()) {
             handoff.endDrain();
             break;
           }
@@ -2176,7 +2178,7 @@ export default class Chat extends View {
             this.activeTail = null; this.streamLoop = null; this.stream = null; this.running = null;
             this.codexHandoff?.reset();
           }
-          if (file && file !== this.file) this.start(file, machineOf(this.term), kind, cx);
+          if (file) this.ensureTail(file, machineOf(this.term), kind, cx);
           this.refreshUsageBinding(term, kind, file, waitingForLog ? capturedTitle : null, cx);
           this.missing = !file && !this.file;
         } catch (e) {
@@ -2332,17 +2334,51 @@ export default class Chat extends View {
     else cx.notify();
   }
 
+  // A native script interruption can strand the reader's promise chain.
+  // Only restart after session discovery has confirmed the file again.
+  ensureTail(file, on, kind, cx) {
+    const state = this.activeTail;
+    if (file !== this.file) return this.start(file, on, kind, cx);
+    if (!state || state.gen !== this.gen) return;
+    // Give slow initial history reads more time after each timeout.
+    const timeout = state.ready ? 60000 : state.loadTimeout ?? 60000;
+    if (!state.failed && Date.now() - state.lastPoll <= timeout) return;
+    this.streamLoop = null;
+    this.stream = null;
+    this.running = null;
+    this.start(file, on, kind, cx, null, state.ready || state.failed ? 60000 : timeout * 2);
+  }
+
+  async feedLines(transcript, lines, gen, cx) {
+    // Warm the same tool cache used by withChanges, inside the time budget.
+    transcript.prepareTool = toolDetails;
+    let since = Date.now();
+    for (const line of lines) {
+      transcript.feed(line);
+      if (Date.now() - since < 100) continue;
+      await sleep(cx, 0);
+      if (gen !== this.gen) return;
+      since = Date.now();
+      this.activeTail.lastPoll = since;
+    }
+  }
+
   readTailOnce(cx, state = this.activeTail) {
     if (!state || state.gen !== this.gen || !state.ready) return Promise.resolve(0);
     const run = async () => {
       if (state.gen !== this.gen || !state.ready) return 0;
+      const offset = state.tail.offset;
+      state.reading = true;
       try {
         const lines = await state.tail.read();
         if (state.gen !== this.gen) return 0;
         if (state.tail.replaced) { this.start(this.file, machineOf(this.term), state.kind, cx); return 0; }
         this.truncated = state.tail.truncated;
         if (lines.length) {
-          for (const l of lines) this.t.feed(l);
+          state.feeding = true;
+          await this.feedLines(this.t, lines, state.gen, cx);
+          state.feeding = false;
+          if (state.gen !== this.gen) return 0;
           this.grew = true;
           if (this.chatVisible()) this.cacheShown(cx);
           this.nameSpace();
@@ -2367,10 +2403,17 @@ export default class Chat extends View {
         return lines.length;
       } catch (e) {
         if (state.gen === this.gen) {
+          // The cursor may already be past records that never reached the view.
+          if (state.feeding || state.tail.offset !== offset) {
+            state.ready = false;
+            state.failed = true;
+          }
           this.error = String(e?.message ?? e);
           cx.notify();
         }
         return 0;
+      } finally {
+        state.reading = false;
       }
     };
     state.chain = state.chain.then(run, run);
@@ -2385,7 +2428,19 @@ export default class Chat extends View {
     return this.readTailOnce(cx, state);
   }
 
-  start(file, on, kind, cx, moreBytes = null) {
+  start(file, on, kind, cx, moreBytes = null, loadTimeout = 60000) {
+    const current = this.activeTail;
+    if (moreBytes && current?.reading) {
+      // Save a fallback cursor only once the corresponding entries are complete.
+      this.historyLoading = true;
+      cx.spawn(async cx => {
+        await current.chain;
+        if (current !== this.activeTail) return;
+        this.historyLoading = false;
+        if (current.ready) this.start(file, on, kind, cx, moreBytes);
+      });
+      return;
+    }
     const gen = ++this.gen;
     const previous = moreBytes ? this.t : null;
     const previousTail = moreBytes && this.historyTail ? new Tail(file, on, this.historyBytes) : null;
@@ -2410,7 +2465,7 @@ export default class Chat extends View {
     this.error = null;
     let tail = new Tail(file, on, moreBytes ?? this.historyBytes);
     this.historyTail = tail;
-    const tailState = { gen, tail, kind, ready: false, chain: Promise.resolve() };
+    const tailState = { gen, tail, kind, ready: false, loadTimeout, lastPoll: Date.now(), chain: Promise.resolve() };
     this.activeTail = tailState;
     const dir = file.slice(0, file.lastIndexOf("/"));
     cx.spawn(async (cx) => {
@@ -2438,15 +2493,8 @@ export default class Chat extends View {
           }
           transcript = previous ? new Transcript(kind) : this.t;
           transcript.tasks = previous?.tasks ?? new TaskList();
-          let since = Date.now();
-          for (const line of lines) {
-            transcript.feed(line);
-            if (Date.now() - since < 100) continue;
-            // The app stops a script that runs for too long at a stretch.
-            await sleep(cx, 0);
-            if (gen !== this.gen) return;
-            since = Date.now();
-          }
+          await this.feedLines(transcript, lines, gen, cx);
+          if (gen !== this.gen) return;
           if (!previous || !tail.truncated) break;
           if (withChanges(compactSettings(transcript.entries)).length > prevVisible) break;
           targetBytes += 4 * 1024 * 1024;
@@ -2480,6 +2528,7 @@ export default class Chat extends View {
               await sleep(cx, 0);
               if (gen !== this.gen) return;
               since = Date.now();
+              tailState.lastPoll = since;
             }
             transcript.tasks = whole.tasks;
             if (this.chatVisible()) cx.notify();
@@ -2508,12 +2557,13 @@ export default class Chat extends View {
       }
       tailState.ready = true;
       while (gen === this.gen) {
+        tailState.lastPoll = Date.now();
         if (!this.chatVisible()) {
           await Promise.race([sleep(cx, 1000), new Promise((resolve) => { this.onShown = resolve; })]);
           continue;
         }
         await this.readTailOnce(cx, tailState);
-        if (gen !== this.gen) return;
+        if (gen !== this.gen || !tailState.ready) return;
         if (on) await sleep(cx, 1500);
         else await waitForChange();
       }
@@ -2606,10 +2656,11 @@ export default class Chat extends View {
     }
   }
 
-  pumpOutbox(cx, id = null) {
+  pumpOutbox(cx, id = null, steer = Boolean(id)) {
     if (this.dialog || !this.outbox) return;
     const context = this.queueContext();
-    if (!id && this.t?.issue?.usage) return;
+    // A partial replay can show a task start before its usage-limit error.
+    if (!id && (this.t?.issue?.usage || this.activeTail?.feeding || this.activeTail?.ready === false)) return;
     if (id) {
       const reason = this.outbox.retryReason(context, id);
       if (reason) { notify({ title: "Cannot send yet", body: reason, level: "warning" }); return; }
@@ -2621,8 +2672,8 @@ export default class Chat extends View {
       this.t?.answerQuestion?.(item.text);
       this.syncAsking?.();
     }
-    const target = this.term;
-    if (["idle", "done"].includes(context.status)) { this.stream = null; this.running = null; }
+    const target = this.term, initialStatus = context.status;
+    if (["idle", "done"].includes(initialStatus)) { this.stream = null; this.running = null; }
     this.beforeCodexPending?.(context, item);
     const pending = { ...item, fromQueue: !item.direct, files: item.paths.length, users: this.userCount(),
       afterKey: this.t?.entries.findLast((e) => !e.ephemeral)?.key ?? null, at: Date.now(), delivering: true,
@@ -2635,8 +2686,12 @@ export default class Chat extends View {
       let error = null, paused = false;
       try {
         const ok = await this.deliver(item.text, item.paths, cx, {
-          target, valid: () => this.term === target && this.queueContext().scope === item.scope,
-          idleOnly: !id && context.status === "idle", steer: Boolean(id),
+          target, valid: () => {
+            const current = this.queueContext();
+            return this.term === target && current.scope === item.scope
+              && (!id || steer || current.status === initialStatus);
+          },
+          idleOnly: !steer && context.status === "idle", steer,
         });
         if (!ok) error = this.error || "Message was not sent.";
       } catch (e) { error = String(e?.message ?? e); paused = Boolean(e?.queuePaused); }
@@ -2981,10 +3036,10 @@ export default class Chat extends View {
     // Streaming replies/tools mutate in place; only new entries change the
     // settings projection. Avoid walking the full history on hover or resize.
     if (this.displaySource !== entries || this.displayCount !== entries.length || this.displayRevision !== this.t?.revision) {
+      this.displayEntries = withChanges(compactSettings(entries));
       this.displaySource = entries;
       this.displayCount = entries.length;
       this.displayRevision = this.t?.revision;
-      this.displayEntries = withChanges(compactSettings(entries));
     }
     let ents = this.displayEntries;
     // Searching: only what matches, the newest 200.
@@ -3190,8 +3245,10 @@ export default class Chat extends View {
       this.error = "Wait for the conversation to be identified before queueing a message.";
       return cx.notify();
     }
-    if (!/^[\/!]/.test(text) && this.t?.issue?.usage) {
-      this.error = "Usage limit reached. Your draft has been kept; retry after the limit resets or choose another model.";
+    const retry = !/^[\/!]/.test(text) && Boolean(this.t?.issue?.usage);
+    if (retry && (!context.scope || !["idle", "done", "error"].includes(context.status)
+      || this.outbox.items.some(item => item.state === "sending"))) {
+      this.error = "Wait for the conversation to be ready before retrying. Your draft was kept.";
       return cx.notify();
     }
     const attachments = this.attach.map(attachment => ({ ...attachment }));
@@ -3200,11 +3257,12 @@ export default class Chat extends View {
     this.off = 0;
     // Regular messages wait for a free turn; commands retain their immediate behavior.
     if (!/^[\/!]/.test(text) && context.scope) {
-      const direct = this.outbox.canSendDirect(context);
+      const direct = retry || this.outbox.canSendDirect(context);
       this.tracer?.record("send", { queued: true, direct, len: text.length });
-      this.outbox.enqueue({ text, paths: files, attachments, direct }, context.scope);
+      const item = this.outbox.enqueue({ text, paths: files, attachments, direct }, context.scope);
       this.saveOutbox();
-      this.pumpOutbox(cx);
+      // A manual retry targets this draft only, without steering a running turn.
+      this.pumpOutbox(cx, retry ? item.id : null, false);
       return cx.notify();
     }
     // Slash commands and ! lines are logged as notes, not messages: no bubble for them.
@@ -4621,7 +4679,7 @@ export default class Chat extends View {
       .when(Boolean(this.t?.issue?.usage), el => el.child(h_flex().w_full().justify_center().child(
         h_flex().w_full().max_w(900).px(10).py(8).gap(8).items_center().rounded(8).border_1().border_color(t.blocked)
           .child(div().flex_1().min_w(0).text_size(12).text_color(t.blocked)
-            .tooltip(this.t.issue.message).child("Usage limit reached · queued messages are paused"))
+            .tooltip(this.t.issue.message).child("Usage limit reached · send a new message to retry · queue paused"))
           .child(this.button("usage-terminal", "Show TUI", (_e, cx) => this.showTerminal(cx), t)))))
       .when(this.quit && !this.ended(term), el => el.child(h_flex().w_full().justify_center().child(
         h_flex().id("quit").w_full().max_w(900).px(10).py(8).gap(8).items_center().rounded(8).border_1().border_color(t.accent)

@@ -495,6 +495,7 @@ export class Transcript {
     group.items.push(item);
     this.revision++;
     if (id) this.tools.set(id, item);
+    this.prepareTool?.(item);
   }
 
   toolResult(id, content, error) {

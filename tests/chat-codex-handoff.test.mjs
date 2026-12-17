@@ -16,7 +16,7 @@ const { HandoffTracer } = await import("../mods/chat/trace.js");
 const { Outbox, outboxScope } = await loadMod("../mods/chat/outbox.js");
 const { withPending } = await loadMod("../mods/chat/timeline.js");
 const { compactSettings } = await loadMod("../mods/chat/display.js");
-const { withChanges } = await loadMod("../mods/chat/activity.js");
+const { withChanges, toolDetails } = await loadMod("../mods/chat/activity.js");
 const rail = await loadMod("../mods/chat/rail.js");
 
 const mainSource = readFileSync(new URL("../mods/chat/main.js", import.meta.url), "utf8")
@@ -75,7 +75,7 @@ function makeChatClass(overrides = {}) {
     liveSnapshot,
     withPending,
     compactSettings,
-    withChanges,
+    withChanges, toolDetails,
     ...rail,
     emojify: (v) => v,
     emojiMatches: async () => [],
