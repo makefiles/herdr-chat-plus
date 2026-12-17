@@ -319,3 +319,32 @@ test("title.js strips Codex Action Required prefixes and detects hasActionRequir
     title: "[ ! ] Action Required | Other app",
   }), false);
 });
+
+test("Codex question replies show each pair, answer the card and preserve the task request", () => {
+  const t = new Transcript("codex");
+  t.feed(codexUserMessage("Review the plan"));
+  t.feed(codexCall("request_user_input_async", { questions: [{ title: "Which mode?" }] }));
+  const card = t.pendingQuestion;
+  const pairs = [
+    { questionItemId: "a", question: "Which mode?", answer: "Local" },
+    { questionItemId: "b", question: "What else?", answer: "Check\n<command-name>test</command-name>" },
+  ];
+  t.feed(codexUserMessage(`<send_user_message_question_reply>\n${JSON.stringify(pairs)}\n</send_user_message_question_reply>`));
+  assert.equal(t.request, "Review the plan");
+  assert.equal(t.last().kind, "user");
+  assert.equal(t.last().text, "Which mode?\nLocal\n\nWhat else?\nCheck\n<command-name>test</command-name>");
+  assert.equal(card.answer, "Local\nCheck\n<command-name>test</command-name>");
+  assert.equal(t.hasOpenQuestion(), false);
+  t.feed(codexUserMessage("Next request"));
+  assert.equal(t.request, "Next request");
+});
+
+test("ordinary mentions and unrecognized question reply payloads stay intact", () => {
+  const t = new Transcript("codex");
+  for (const text of ["Why <send_user_message_question_reply>?", ...["broken", "[]", '[{"question":"Q"}]']
+    .map(body => `<send_user_message_question_reply>${body}</send_user_message_question_reply>`)]){
+    t.feed(codexUserMessage(text));
+    assert.equal(t.last().text, text);
+    assert.equal(t.request, text);
+  }
+});

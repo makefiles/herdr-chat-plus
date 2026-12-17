@@ -145,3 +145,36 @@ test("each new task keeps the request it was made under", () => {
   assert.deepEqual(codex.list().map((task) => [task.text, task.req]), [["Look", "First"], ["Write", "Second"]]);
 
 });
+
+test("Codex plan steps after an async reply keep the original request on replay", async () => {
+  const { Transcript } = await import("../mods/chat/parse.js");
+  const t = new Transcript("codex");
+  t.tasks = new TaskList();
+  const user = text => ({ type:"message", role:"user", content:[{type:"input_text",text}] });
+  const plan = step => ({ type:"function_call", name:"update_plan", arguments:JSON.stringify({plan:[{step,status:"in_progress"}]}) });
+  const pairs = [{question:"Pick one",answer:"A",questionItemId:"a"}];
+  for (const payload of [user("Review"), user(`<send_user_message_question_reply>\n${JSON.stringify(pairs)}\n</send_user_message_question_reply>`), plan("Verify")]) {
+    t.feed(JSON.stringify({type:"response_item",payload}));
+  }
+  assert.equal(t.tasks.list()[0].req, "Review");
+  assert.equal(t.tasks.open(), true);
+});
+
+test("a restored plan retains its request when the recent Codex log starts with a reply", async () => {
+  const { Transcript } = await import("../mods/chat/parse.js");
+  const whole = new Transcript("codex"), recent = new Transcript("codex");
+  const user = text => JSON.stringify({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text}]}});
+  const reply = user('<send_user_message_question_reply>[{"question":"Which?","answer":"A"}]</send_user_message_question_reply>');
+  whole.tasks = new TaskList();
+  whole.feed(user("Review"));
+  whole.feed(reply);
+  recent.feed(reply);
+  recent.tasks = whole.tasks;
+  const step = name => JSON.stringify({type:"response_item",payload:{type:"function_call",name:"update_plan",
+    arguments:JSON.stringify({plan:[{step:name,status:"in_progress"}]})}});
+  recent.feed(step("Verify"));
+  assert.equal(recent.tasks.list()[0].req, "Review");
+  recent.feed(user("Another request"));
+  recent.feed(step("Document"));
+  assert.equal(recent.tasks.list()[0].req, "Another request");
+});

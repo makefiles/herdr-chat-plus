@@ -142,6 +142,20 @@ export function summarize(input) {
   return "";
 }
 
+// Codex logs asynchronous answers as a user message, even on history replay.
+function codexQuestionReply(text) {
+  const match = /^<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>$/.exec(text);
+  if (!match) return null;
+  let pairs;
+  try { pairs = JSON.parse(match[1]); } catch { return null; }
+  if (!Array.isArray(pairs) || !pairs.length ||
+      !pairs.every(p => typeof p?.question === "string" && typeof p.answer === "string")) return null;
+  return {
+    text: pairs.map(p => p.question + "\n" + p.answer).join("\n\n"),
+    answer: pairs.map(p => p.answer).join("\n"),
+  };
+}
+
 const ASYNC_QUESTION_TOOLS = new Set([
   "request_user_input_async",
   "request_user_input",
@@ -345,6 +359,10 @@ export class Transcript {
   note(text) { if (text) this.push({ kind: "note", text }); }
 
   user(text, images = []) {
+    if (this.kind === "codex") {
+      const reply = codexQuestionReply(text);
+      if (reply) return this.recordUser(reply.text, images, [], null, reply.answer);
+    }
     // Claude Code wraps multi-line pastes, which is how Chat sends, in these tags.
     text = (text ?? "").replace(/<pasted_content id="([^"]*)"[^>]*>\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g, "$2");
     const incoming = hcMessage(text);
@@ -408,9 +426,14 @@ export class Transcript {
       this.turnId = `turn-${this.next}`;
       this.issue = null;
     }
-    this.answerQuestion(text || null);
-    if (text) this.request = text;
-    this.push({ kind: "user", text, images, files, ...(incoming.from ? { from: incoming.from } : {}) });
+    this.recordUser(text, images, files, incoming.from);
+  }
+
+  recordUser(text, images, files, from, answer = null) {
+    this.answerQuestion(answer ?? (text || null));
+    // A response to a question continues the request that owns subsequent tasks.
+    if (text && answer === null) this.request = text;
+    this.push({ kind: "user", text, images, files, ...(from ? { from } : {}) });
     if (this.turnState) {
       this.turnState.userCount++;
       if (this.turnState.stage === "idle" || this.turnState.stage === "completed") {
@@ -523,6 +546,8 @@ export class Transcript {
       else if (this.kind === "agy") this.agy(d);
       else this.claude(d);
     } catch {}
+    // A truncated Codex transcript can start after the request restored by taskLines.
+    if (this.kind === "codex" && this.tasks) this.request ??= this.tasks.request;
     this.tasks?.read(d, this.request);
   }
 
