@@ -71,3 +71,40 @@ Worked for 26s · 20:06
  assert.equal(q.selected,0);
  assert.equal(q.options.length,3);
 });
+
+test('long command previews and the view-all hint are never approval buttons',()=>{
+ const preview=['  $ example',...Array.from({length:18},(_,i)=>'  argument '+i),'  [… 224 lines] ^a view all'];
+ const labels=['Yes, proceed (y)','No, and tell Codex what to do differently (esc)'];
+ for(const selected of [0,1]){
+  const rows=labels.map((label,i)=>(i===selected?'› ':'  ')+(i+1)+'. '+label);
+  const q=parsePrompt(['  Would you like to run the following command?','',...preview,...rows,'  Press enter to confirm or esc to cancel'].join('\n'));
+  assert.equal(q.options.length,2);
+  assert.deepEqual(q.options,labels);
+  assert.equal(q.selected,selected);
+  assert.ok(q.question.includes('argument 17'));
+  assert.ok(q.question.includes('^a view all'));
+  assert.deepEqual(choose(q.selected,1-selected),[selected?'up':'down','enter']);
+ }
+});
+
+test('numbered command output stops before the real menu and wrapped options stay together',()=>{
+ const q=parsePrompt('  $ example\n  1. printed\n  2. printed\n  1. Yes\n› 2. Yes, always for\n     this command\n  3. No\n  Press enter to confirm');
+ assert.deepEqual(q.options,['Yes','Yes, always for this command','No']);
+ assert.equal(q.selected,1);
+ assert.ok(q.question.includes('2. printed'));
+ assert.equal(parsePrompt('  2. Yes\n› 3. No\n  Enter to confirm'),null);
+ assert.equal(parsePrompt('› 1. Yes\n  3. No\n  Enter to confirm'),null);
+});
+
+test('unnumbered menus keep their choices',()=>{
+ const q=parsePrompt('Pick a mode\n\n  Normal\n❯ Verbose\n  Quiet\n  Enter to confirm');
+ assert.deepEqual(q.options,['Normal','Verbose','Quiet']);
+ assert.equal(q.selected,1);
+});
+
+test('padded numbers and an unnumbered free-text choice remain selectable',()=>{
+ assert.deepEqual(parsePrompt('› 01. Yes\n  02. No').options,['Yes','No']);
+ const q=parsePrompt('❯ 1. [x] First\n  2. [ ] Second\n  Type something else');
+ assert.deepEqual(q.options,['First','Second','Type something else']);
+ assert.deepEqual(q.boxes,[true,true,false]);
+});

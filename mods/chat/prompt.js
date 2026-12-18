@@ -2,7 +2,7 @@
 // permission prompt): the question's text and its choices, if it has any.
 
 const MARKER = /^(\s*)([❯›>])\s+/;
-const NUMBER = /^\s*\d+[.)]\s+/;
+const NUMBER = /^\s*(\d+)[.)]\s+/;
 const HINT = /(enter\s+(?:to\s+)?(?:confirm|select|continue|submit)|esc\s+(?:to\s+)?(?:cancel|exit|back)|↑\/↓|to navigate)/i;
 const RULE = /^\s*[─━—\-▔▁═]{8,}\s*$/;
 
@@ -40,11 +40,19 @@ export function parsePrompt(screen) {
   // Unselected options sit where the marker's text starts; deeper lines continue one.
   const indent = MARKER.exec(lines[at])[0].length;
   const depth = (l) => l.length - l.trimStart().length;
-  const isOption = (l) => MARKER.test(l) || (l.trim() && depth(l) === indent && !HINT.test(l) && !RULE.test(l));
+  // Command previews can share the menu indentation, even ending in numbered lines.
+  const number = (l) => Number(NUMBER.exec(l.replace(MARKER, ""))?.[1]);
+  const numbered = !Number.isNaN(number(lines[at]));
+  const custom = (l) => /^\s*(?:type something|other)\b/i.test(l);
+  const isOption = (l) => (!numbered || number(l) || custom(l)) &&
+    (MARKER.test(l) || (l.trim() && depth(l) === indent && !HINT.test(l) && !RULE.test(l)));
   const continues = (l) => l.trim() && depth(l) > indent && !HINT.test(l) && !RULE.test(l);
 
   let first = at;
-  while (first > 0 && (isOption(lines[first - 1]) || continues(lines[first - 1]))) first--;
+  while (first > 0 && (isOption(lines[first - 1]) || continues(lines[first - 1]))) {
+    if (numbered && isOption(lines[first]) && number(lines[first]) === 1) break;
+    first--;
+  }
   while (first < at && !isOption(lines[first])) first++;
   let last = at;
   while (last + 1 < lines.length && (isOption(lines[last + 1]) || continues(lines[last + 1]))) last++;
@@ -57,6 +65,8 @@ export function parsePrompt(screen) {
     const l = lines[i];
     let text = l.replace(MARKER, "").replace(NUMBER, "").trim();
     if (!isOption(l)) { options[options.length - 1] += " " + text; continue; }
+    // Partial menus cannot safely be mapped to arrow keys.
+    if (numbered && !custom(l) && number(l) !== options.length + 1) return null;
     if (i === at) selected = options.length;
     const box = CHECKBOX.exec(text);
     if (box) {
