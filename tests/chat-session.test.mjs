@@ -121,7 +121,7 @@ function titled(fn){fixture(({files,ids})=>{
  const home=join(files[0],'../../..');const index=join(home,'.codex/session_index.jsonl');
  const name=(id,thread_name)=>appendFileSync(index,JSON.stringify({id,thread_name,updated_at:'2026-12-16T00:00:00Z'})+'\n');
  // own: this TUI holds the locks itself; otherwise another process (a daemon) does.
- const run=(title,locks=[],{own=false,screen='',previous=null}={})=>JSON.parse(execFileSync('python3',['-c',`
+ const run=(title,locks=[],{own=false,screen='',previous=null,changedDir=false,release=false}={})=>JSON.parse(execFileSync('python3',['-c',`
 import os, pathlib, json, sys, fcntl
 locks = pathlib.Path.home()/".codex"/"thread-writer-locks"
 locks.mkdir(exist_ok=True)
@@ -131,8 +131,13 @@ for ident in json.loads(sys.argv[2]):
     fcntl.flock(handles[-1], fcntl.LOCK_EX)
 extra = json.loads(sys.argv[1])
 extra[6] = os.getpid() if extra[6] else 1
+if extra.pop():
+    work = pathlib.Path.home()/"work"/"nested"
+    work.mkdir(parents=True, exist_ok=True)
+    os.chdir(work)
+    extra.append(os.getpid())
 sys.argv[1] = json.dumps(extra)
-`+script,JSON.stringify([screen,'/repo',null,history,null,previous,own,title]),JSON.stringify(locks)],{env:{...process.env,HOME:home},encoding:'utf8'}));
+`+(release ? script.replace('\nif named:', '\nhandles[0].close()\nif named:') : script),JSON.stringify([screen,'/repo',null,history,null,previous,own,title,changedDir]),JSON.stringify(locks)],{env:{...process.env,HOME:home},encoding:'utf8'}));
  fn({run,name,files,ids});
 });}
 test('a thread name in the default title finds the one open primary with that name',{skip:process.platform!=='linux'},()=>titled(({run,name,files,ids})=>{
@@ -176,4 +181,35 @@ test('the name check drops a previous thread the title no longer names, and repo
  assert.notEqual(run('🐛 Fix the parser | repo',[ids[1]]).evidence,'name','only spinner glyphs are dropped');
  appendFileSync(join(files[0],'../../../.codex/session_index.jsonl'),Buffer.from([0xed,0x95]));
  assert.equal(run('Fix the parser | repo',[]).file,null,'a cut multibyte write does not stop the check');
+}));
+
+test('a changed terminal directory validates the project suffix, never the thread by itself',{skip:process.platform!=='linux'},()=>titled(({run,name,files,ids})=>{
+ const title='⠼ 진행 재개하기 | nested', opts={own:true,changedDir:true};
+ name(ids[0],'진행 재개하기');name(ids[1],'Other');
+ const result=run(title,ids,opts);
+ assert.equal(result.evidence,'name');assert.equal(result.file,files[0]);
+ assert.equal(run(title,ids,{own:true}).file,null,'no terminal directory evidence');
+ assert.equal(run(title,ids,{changedDir:true}).file,null,'locks only held by another process');
+ assert.equal(run('Other | unknown',ids,opts).file,null);
+ assert.equal(run('Unknown | nested',ids,opts).file,null);
+ assert.equal(run(title,ids,{...opts,release:true}).file,null,'writer changed during lookup');
+ name(ids[1],'진행 재개하기');
+ const shared=run(title,ids,opts);
+ assert.equal(shared.file,null);assert.equal(shared.nameShared,true);
+}));
+
+test('after cd a changed or cleared title must not retain the last conversation',{skip:process.platform!=='linux'},()=>titled(({run,name,files,ids})=>{
+ const opts={own:true,changedDir:true,previous:files[0]};
+ name(ids[0],'First');name(ids[1],'Second');
+ const switched=run('Second | nested',[],opts);
+ assert.equal(switched.invalidPrevious,true);
+ assert.equal(switched.file,null);
+ for(const locks of [ids,[ids[0]],[]]){
+  const fresh=run('nested',locks,opts);
+  assert.equal(fresh.evidence,'new');
+  assert.equal(fresh.previousUnnamed,false);
+  assert.equal(fresh.file,null);
+ }
+ assert.equal(run('Second | nested',[ids[0]],opts).file,null,'a stale lock alone is not a match');
+ assert.equal(run('nested',ids,{...opts,screen:`Model: gpt-5\nSession: ${ids[1]}\nContext window: 30%`}).file,files[1]);
 }));

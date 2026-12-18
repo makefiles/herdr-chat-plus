@@ -85,8 +85,20 @@ def title_parts(text):
 title = extra[3] if len(extra) > 3 and isinstance(extra[3], str) else ""
 projects = {p.name for p in [pathlib.Path(cwd), *pathlib.Path(cwd).parents] if p.name} if cwd else set()
 shown = title_parts(title)
-named = " | ".join(shown[:-1]) if len(shown) >= 2 and shown[-1] in projects else None
-unnamed = len(shown) == 1 and shown[0] in projects
+# Herdr can report the shell's launch directory after a cd. Only use its
+# current directory to validate the project label for a foreground writer.
+terminal_pid = extra[4] if len(extra) > 4 else None
+live_project = False
+if (sys.platform.startswith("linux") and shown and shown[-1] not in projects
+        and len(extra) > 2 and type(extra[2]) is int and extra[2] > 0
+        and type(terminal_pid) is int and terminal_pid > 0):
+    try:
+        if os.getsid(terminal_pid) == os.getsid(extra[2]):
+            here = pathlib.Path(os.readlink("/proc/%d/cwd" % terminal_pid))
+            live_project = shown[-1] in {p.name for p in [here, *here.parents]}
+    except (OSError, OverflowError): pass
+named = " | ".join(shown[:-1]) if len(shown) >= 2 and (shown[-1] in projects or live_project) else None
+unnamed = len(shown) == 1 and (shown[0] in projects or live_project)
 names = None
 def thread_names():
     global names
@@ -177,6 +189,11 @@ if status and len(set(ids)) == 1:
     emit(file=matches[0] if len(matches)==1 else None,evidence="status")
 if panels:
     emit(file=None,evidence="ambiguous")
+# A changed directory also applies after /new. A lingering writer may
+# still belong to the last named thread, even if it is the only writer.
+if live_project and unnamed:
+    emit(file=None, evidence="new", previousUnnamed=not previous_name(),
+         previousLocked=any(p == previous and ident in writers for p, ident in all_sessions))
 # The name Codex gave the thread, held open now by exactly one primary.
 if named:
     # Count named threads from the index, not only those with a readable log.
@@ -186,10 +203,17 @@ if named:
     # A TUI that holds its threads itself shows one of them.
     ids = {ident for ident in ids if not writers or ident in writers}
     hits = [p for p, ident in all_sessions if ident in ids]
-    if len(ids) == 1 and len(hits) == 1: emit(file=hits[0], evidence="name")
+    if not live_project or (writers and writer_ids(extra[2]) == writers):
+        if len(ids) == 1 and len(hits) == 1: emit(file=hits[0], evidence="name")
     # The title names another thread, or a name several open threads share.
     if previous and not same_name(previous_name(), named): previous_valid = False
     name_shared = len(ids) > 1
+    if live_project:
+        # Never substitute another lock for a missing or ambiguous name.
+        # Keep an explicit /status selection only if still locked and named.
+        locked = writer_ids(extra[2]) if writers else live
+        emit(file=None, evidence="writer", previousLocked=bool(locked) and
+             any(p == previous and ident in locked and ident in ids for p, ident in all_sessions))
 # A missing log may be a new primary being created during a switch. Below,
 # a title without a name means "new" when no exact check finds the thread.
 if writers:
@@ -251,7 +275,7 @@ emit(file=file,evidence="text" if file else "ambiguous")
 `;
 
 export async function resolveSession(term, screen, hint, previous = null) {
-  const result = await exec("python3", ["-c", SESSION_PY, JSON.stringify([screen, term.foreground?.cwd ?? "", hint, HISTORY_PY, codexTitleIdentity(term), previous, term.foreground?.pid, term.title ?? ""])], { on: machineOf(term.address), timeout: 30000 });
+  const result = await exec("python3", ["-c", SESSION_PY, JSON.stringify([screen, term.foreground?.cwd ?? "", hint, HISTORY_PY, codexTitleIdentity(term), previous, term.foreground?.pid, term.title ?? "", term.pid])], { on: machineOf(term.address), timeout: 30000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not identify the conversation");
   return JSON.parse(result.stdout);
 }
