@@ -158,7 +158,8 @@ test("Tail paginates large reads across chunks and preserves skipFirst across un
 test("Claude lookup follows a conversation moved to the background, and stays once someone goes on in the old one", () => {
   const home = mkdtempSync(join(tmpdir(), "chat-claude-"));
   try {
-    const script = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nCLAUDE", {});
+    const script = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nCLAUDE", {})
+      .replace('sys.platform.startswith("linux")', "False");
     execFileSync("mkdir", ["-p", join(home, ".claude/sessions"), join(home, ".claude/projects/a"), join(home, ".claude/projects/b")]);
     const log = (folder, id) => join(home, `.claude/projects/${folder}/${id}.jsonl`);
     const line = (entry) => JSON.stringify(entry) + "\n";
@@ -188,7 +189,8 @@ test("Claude lookup follows a conversation moved to the background, and stays on
 test("Claude lookup takes the conversation the process is in, not one it was named in before /clear", () => {
   const home = mkdtempSync(join(tmpdir(), "chat-claude-"));
   try {
-    const script = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nCLAUDE", {});
+    const script = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nCLAUDE", {})
+      .replace('sys.platform.startswith("linux")', "False");
     execFileSync("mkdir", ["-p", join(home, ".claude/sessions"), join(home, ".claude/projects/a")]);
     const log = (id) => join(home, `.claude/projects/a/${id}.jsonl`);
     for (const id of ["old", "new"]) writeFileSync(log(id), JSON.stringify({ type: "user", message: { role: "user", content: "hi" } }) + "\n");
@@ -219,4 +221,44 @@ test("Claude's list of conversations is not an agent to talk to", () => {
   assert.equal(agentKind(term("Claude Code")), "claude");
   assert.equal(agentKind(term("compare claude agents")), "claude");
   assert.equal(agentKind(term("claude agents", { app: "claude-code", state: "idle" })), "claude", "a conversation with that name");
+});
+
+test("Claude uses the live PID's account for both the session and background logs", () => {
+  const home = mkdtempSync(join(tmpdir(), "chat-accounts-"));
+  try {
+    const script = runInNewContext(source.replace(/^import .*;\n/gm, "").replace(/export /g, "") + "\nCLAUDE", {})
+      .replace('sys.platform.startswith("linux")', "True").replaceAll("/proc/", home + "/proc/");
+    const find = (pid, children = []) => execFileSync("sh", ["-c", script, "sh", String(pid)], {
+      encoding: "utf8", env: { ...process.env, HOME: home, PATH: home + ":" + process.env.PATH, CHILDREN: children.join(" ") },
+    }).trim();
+    writeFileSync(join(home, "pgrep"), '#!/bin/sh\necho "$CHILDREN"\n', {mode: 0o755});
+    const roots = [".claude", ".claude-2", "custom [team] profile"].map(name => join(home, name));
+    const log = (root, id) => join(root, "projects/work", id + ".jsonl");
+    const env = (pid, root) => writeFileSync(join(home, "proc", String(pid), "environ"),
+      "HOME=" + home + "\0OTHER=value\0" + (root ? "CLAUDE_CONFIG_DIR=" + root + "\0" : ""));
+    for (const [i, root] of roots.entries()) {
+      execFileSync("mkdir", ["-p", join(home, "proc", String(910001 + i)), join(root, "sessions"), join(root, "projects/work")]);
+      env(910001 + i, i ? root : null);
+      for (const pid of [910001, 910002, 910003]) {
+        writeFileSync(join(root, "sessions", pid + ".json"), JSON.stringify({pid, sessionId: "same"}));
+      }
+      writeFileSync(log(root, "same"), '{"type":"continued-in","continuedInSessionId":"next"}\n');
+      if (i !== 1) writeFileSync(log(root, "next"), '{"type":"assistant"}\n');
+    }
+    assert.equal(find(910001), log(roots[0], "next"));
+    assert.equal(find(910002), log(roots[1], "same"));
+    assert.equal(find(910003), log(roots[2], "next"));
+    execFileSync("mkdir", ["-p", join(home, "proc/910004")]);
+    assert.equal(find(910004), "", "unreadable environment");
+    env(910004, null);
+    assert.equal(find(910004, [910002]), log(roots[1], "same"), "wrapper and child can use different profiles");
+    assert.equal(find(910004, [910005, 910002]), log(roots[1], "same"), "another child exited");
+    assert.equal(find(910004, [910002, 910003]), "", "ambiguous children");
+    writeFileSync(join(home, "proc/910001/environ"), "HOME=" + join(home, "other") + "\0");
+    assert.equal(find(910001), "", "never substitute the helper's home");
+    env(910003, join(home, "absent"));
+    assert.equal(find(910003), "", "no fallback to another account");
+    env(910003, "relative");
+    assert.equal(find(910003), "");
+  } finally { rmSync(home, { recursive: true }); }
 });

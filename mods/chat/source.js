@@ -61,30 +61,83 @@ if [ -r "/proc/$pid/cmdline" ]; then tr '\\0' '\\n' < "/proc/$pid/cmdline"; fi
   return { pid: Number(match[1]), key: `${match[1]}:${match[2].trim()}`, argv: argv.length ? argv : null };
 }
 
-// Claude Code writes ~/.claude/sessions/<pid>.json with the live session id.
+// A Claude process can have its own config directory. Keep session discovery
+// and background continuations inside that directory, even for identical IDs.
 const CLAUDE = `
-for p in "$1" $(pgrep -P "$1"); do
-  f="$HOME/.claude/sessions/$p.json"
-  [ -f "$f" ] || continue
-  # Its own sessionId: after /clear the file also names the one before, in formerNames.
-  id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("sessionId") or "")' "$f" 2>/dev/null)
-  [ -n "$id" ] || continue
-  log=$(ls "$HOME"/.claude/projects/*/"$id".jsonl 2>/dev/null | head -1)
-  [ -n "$log" ] || continue
-  # A conversation moved to the background goes on in another log. The old one
-  # ends with that session's id, until someone goes on in the old one.
-  for hop in 1 2 3 4 5; do
-    id=$(tail -c 65536 "$log" | LC_ALL=C awk '
-      /"type":"(user|assistant)"/ { id = "" }
-      /"type":"continued-in"/ { id = $0; sub(/.*"continuedInSessionId":"/, "", id); sub(/[^0-9A-Za-z-].*/, "", id) }
-      END { print id }')
-    [ -n "$id" ] || break
-    next=$(ls "$HOME"/.claude/projects/*/"$id".jsonl 2>/dev/null | head -1)
-    [ -n "$next" ] || break
-    log=$next
-  done
-  echo "$log" && exit 0
-done`;
+python3 - "$1" $(pgrep -P "$1" 2>/dev/null) <<'PY'
+import json, os, re, sys
+from pathlib import Path
+
+def session(pid):
+    root = Path.home() / ".claude"
+    if sys.platform.startswith("linux"):
+        data = Path("/proc/" + pid + "/environ").read_bytes()
+        paths = {}
+        for entry in data.split(b"\\0"):
+            name, _, value = entry.partition(b"=")
+            if name in (b"HOME", b"CLAUDE_CONFIG_DIR"):
+                paths[name] = Path(os.fsdecode(value))
+        root = paths[b"CLAUDE_CONFIG_DIR"] if b"CLAUDE_CONFIG_DIR" in paths else paths[b"HOME"] / ".claude"
+        if not root.is_absolute() or any(c in str(root) for c in "\\r\\n"):
+            raise ValueError()
+    try:
+        record = (root / "sessions" / (pid + ".json")).read_text()
+    except FileNotFoundError:
+        return None
+    info = json.loads(record)
+    if str(info.get("pid", pid)) != pid:
+        raise ValueError()
+    return root / "projects", info["sessionId"]
+
+def log(projects, key):
+    if not isinstance(key, str) or not re.fullmatch("[A-Za-z0-9-]+", key):
+        return None
+    files = list(projects.glob("*/" + key + ".jsonl"))
+    return files[0] if len(files) == 1 else None
+
+try:
+    match = session(sys.argv[1])
+    if not match:
+        children = []
+        for pid in sys.argv[2:]:
+            try:
+                child = session(pid)
+            except FileNotFoundError:
+                continue  # Child exited after pgrep.
+            if child:
+                children.append(child)
+        if len(children) != 1:
+            sys.exit()
+        match = children[0]
+    projects, key = match
+    path = log(projects, key)
+    if not path:
+        sys.exit()
+    # Follow moves until someone resumes the old conversation.
+    for _ in range(5):
+        with path.open("rb") as f:
+            size = f.seek(0, 2)
+            f.seek(max(0, size - 65536))
+            lines = f.read().splitlines()
+        for line in reversed(lines):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") in ("user", "assistant", "continued-in"):
+                break
+        else:
+            break
+        if event.get("type") != "continued-in":
+            break
+        moved = log(projects, event.get("continuedInSessionId"))
+        if not moved:
+            break
+        path = moved
+    print(path)
+except (OSError, ValueError, KeyError, TypeError):
+    pass
+PY`;
 
 // An open rollout is a candidate, not proof after an in-process fork.
 const CODEX = `
